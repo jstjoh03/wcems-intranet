@@ -34,7 +34,7 @@ watch(
 )
 
 const query = ref('')
-const kindFilter = ref<'all' | 'dor' | 'icr'>('all')
+const kindFilter = ref<'all' | 'dor' | 'icr' | 'fto'>('all')
 
 /* ── Jotform review queue — EVERY incoming call evaluation pends here
    (Justin, 2026-08-25): he and Heather accept it into the employee's
@@ -293,8 +293,24 @@ const counts = computed(() => {
     all: submitted.length,
     dor: submitted.filter((r) => r.kind === 'dor').length,
     icr: submitted.filter((r) => r.kind === 'icr').length,
+    fto: ftoEvals.value.length,
   }
 })
+
+const ftoUnreviewed = computed(() => ftoEvals.value.filter((e) => !e.reviewed_at).length)
+
+/** FTO evals, search-aware (matches the FTO or the trainee). */
+const ftoEvalRows = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  if (!q) return ftoEvals.value
+  return ftoEvals.value.filter(
+    (e) => e.fto_name.toLowerCase().includes(q) || nameOf(e.trainee_id).toLowerCase().includes(q),
+  )
+})
+
+const resultCount = computed(() =>
+  kindFilter.value === 'fto' ? ftoEvalRows.value.length : rows.value.length,
+)
 
 /** Track-aware ICR requirement — ECs file 5 scored call evaluations,
  *  medics 10 scored ALS ones (Guide v1.2). */
@@ -457,13 +473,15 @@ async function openPdf(r: FtepReport, mode: 'view' | 'download') {
 
       <div class="fs__bar">
         <button
-          v-for="k in (['all', 'dor', 'icr'] as const)"
+          v-for="k in (['all', 'dor', 'icr', 'fto'] as const)"
           :key="k"
           type="button"
           class="fs__kind"
           :class="{ 'fs__kind--on': kindFilter === k }"
           @click="kindFilter = k"
-        >{{ k === 'all' ? 'All' : k.toUpperCase() }} <span class="fs__kind-n">{{ counts[k] }}</span></button>
+        >{{ k === 'all' ? 'All' : k === 'fto' ? 'FTO evals' : k.toUpperCase() }}
+          <span class="fs__kind-n">{{ counts[k] }}</span>
+          <span v-if="k === 'fto' && ftoUnreviewed" class="fs__kind-new">{{ ftoUnreviewed }} new</span></button>
         <input
           v-model="query"
           type="search"
@@ -471,11 +489,11 @@ async function openPdf(r: FtepReport, mode: 'view' | 'download') {
           placeholder="Search trainee or evaluator…"
         />
         <span v-if="query.trim()" class="fs__result-n">
-          {{ rows.length }} {{ rows.length === 1 ? 'result' : 'results' }}
+          {{ resultCount }} {{ resultCount === 1 ? 'result' : 'results' }}
         </span>
       </div>
 
-      <div class="fs__table">
+      <div v-if="kindFilter !== 'fto'" class="fs__table">
         <template v-for="r in rows" :key="r.id">
           <button
             type="button"
@@ -550,12 +568,13 @@ async function openPdf(r: FtepReport, mode: 'view' | 'download') {
       </div>
 
       <!-- Trainee Evaluations of FTOs — CDO-only; the FTO never sees these -->
+      <template v-if="kindFilter === 'all' || kindFilter === 'fto'">
       <div class="fs__sectitle">
         Trainee evaluations of FTOs
         <span class="fs__sectitle-hint">clinical-only · share with FTOs in aggregate, without attribution</span>
       </div>
       <div class="fs__table">
-        <template v-for="e in ftoEvals" :key="e.id">
+        <template v-for="e in ftoEvalRows" :key="e.id">
           <button type="button" class="fs__row" @click="ftoEvalOpen = ftoEvalOpen === e.id ? null : e.id">
             <span class="fs__kindchip fs__kindchip--eval">EVAL</span>
             <span class="fs__who">FTO {{ e.fto_name }}</span>
@@ -583,8 +602,11 @@ async function openPdf(r: FtepReport, mode: 'view' | 'download') {
             </button>
           </div>
         </template>
-        <div v-if="ftoEvals.length === 0" class="fs__empty">No trainee evaluations submitted yet.</div>
+        <div v-if="ftoEvalRows.length === 0" class="fs__empty">
+          {{ ftoEvals.length === 0 ? 'No trainee evaluations submitted yet.' : 'No trainee evaluations match.' }}
+        </div>
       </div>
+      </template>
     </template>
   </div>
 </template>
@@ -641,6 +663,17 @@ async function openPdf(r: FtepReport, mode: 'view' | 'download') {
   font-variant-numeric: tabular-nums;
   opacity: 0.75;
   margin-left: 2px;
+}
+.fs__kind-new {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-gold-700, #a8842c);
+  margin-left: 4px;
+}
+.fs__kind--on .fs__kind-new {
+  color: #f0d9a6;
 }
 .fs__result-n {
   font-size: 12.5px;
