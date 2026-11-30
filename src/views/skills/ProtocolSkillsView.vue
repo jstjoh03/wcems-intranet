@@ -366,6 +366,15 @@ async function setDue(ev: Event) {
           <div class="pv__stat"><span class="pv__stat-n display">{{ stats.complete }}<small> / {{ stats.people }}</small></span><span class="pv__stat-l">people complete</span></div>
           <div class="pv__stat"><span class="pv__stat-n display">{{ stats.filed }}</span><span class="pv__stat-l">verifications filed</span></div>
           <div class="pv__stat" :class="{ 'pv__stat--warn': stats.remediation > 0 }"><span class="pv__stat-n display">{{ stats.remediation }}</span><span class="pv__stat-l">remediations open</span></div>
+          <button
+            type="button"
+            class="pv__stat pv__stat--link"
+            title="Completion report — by shift & level, PDF, email supervisors"
+            @click="router.push('/skills/protocol-updates/report')"
+          >
+            <span class="pv__stat-n display"><FileText :size="20" /></span>
+            <span class="pv__stat-l">completion report</span>
+          </button>
         </div>
       </header>
 
@@ -533,6 +542,9 @@ async function setDue(ev: Event) {
 .pv__stat-n small { font-size: 14px; color: var(--color-muted); }
 .pv__stat-l { font-size: 9.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-muted); }
 .pv__stat--warn .pv__stat-n { color: oklch(0.5 0.14 50); }
+.pv__stat--link { font: inherit; background: none; border: 0; border-right: 1px solid var(--color-line-soft); cursor: pointer; }
+.pv__stat--link:hover .pv__stat-l { color: var(--color-ink); }
+.pv__stat--link .pv__stat-n { display: flex; align-items: center; justify-content: center; height: 29px; color: var(--color-brand-950); }
 
 .pv__sectitle {
   display: flex; align-items: center; gap: 10px;

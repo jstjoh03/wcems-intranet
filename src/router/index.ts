@@ -363,6 +363,13 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/skills/ProtocolSkillRunView.vue'),
   },
   {
+    /* Completion report: FT by shift & level, PT at the bottom; PDF +
+       email-to-supervisors. Evaluators/clinical staff (view enforces). */
+    path: '/skills/protocol-updates/report',
+    name: 'protocol-skills-report',
+    component: () => import('@/views/skills/ProtocolSkillsReportView.vue'),
+  },
+  {
     path: '/skills/scan/:userId',
     name: 'skills-scan',
     component: () => import('@/views/skills/SkillsScanView.vue'),
