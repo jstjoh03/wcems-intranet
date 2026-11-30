@@ -1,13 +1,16 @@
 import jsPDF from 'jspdf'
 
 /**
- * Protocol-skills completion report — minimal-letterhead B&W PDF as a
- * CHECKLIST GRID: rows are people, columns are the level's skills,
- * a drawn check = verified, an empty box = outstanding. Read down a
- * column to see who owes a skill; across a row to see what one person
- * owes. Full-time sectioned by shift, part-time & volunteers at the
- * bottom; zebra banding; level blocks kept whole on a page (grids
- * taller than a page re-draw their headers after the break).
+ * Protocol-skills completion report — minimal-letterhead B&W PDF.
+ * ONE LINE PER PERSON: Name · Level · what they still need · n/m.
+ * "Needs all N skills" collapses never-started rows; otherwise the
+ * missing skills are named. Full-time sectioned by shift, part-time &
+ * volunteers at the bottom; zebra rows; a shift's list never breaks
+ * mid-page unless it is taller than a page (then it re-headers).
+ *
+ * Third layout of this report (2026-11-30): comma blobs were
+ * unreadable, the checklist grid drowned sparse data in headers —
+ * keep it a plain list.
  */
 
 function pdfSafe(s: string): string {
@@ -40,26 +43,18 @@ async function loadImageAsBase64(url: string): Promise<string | null> {
   }
 }
 
-/** 'done' = verified · 'missing' = outstanding · 'na' = not in this
- *  person's scope (merged display levels can differ slightly). */
-export type SkillCell = 'done' | 'missing' | 'na'
-
-export interface SkillsMatrixRow {
+export interface SkillsReportRow {
   name: string
-  cells: SkillCell[]
+  levelLabel: string
+  /** Short names of what's missing; empty = complete. */
+  missing: string[]
   done: number
   total: number
 }
 
-export interface SkillsMatrixBlock {
-  label: string
-  skills: string[] // short display names, column order
-  rows: SkillsMatrixRow[]
-}
-
 export interface SkillsReportGroup {
   title: string
-  levels: SkillsMatrixBlock[]
+  rows: SkillsReportRow[]
 }
 
 export interface SkillsReportPdfInput {
@@ -70,13 +65,19 @@ export interface SkillsReportPdfInput {
   groups: SkillsReportGroup[]
 }
 
-/** Shorten a checkoff title to a scannable column header: cut at the
- *  em-dash/colon qualifier, then clamp. "Cefazolin (Ancef) — mixing &
- *  administration" → "Cefazolin (Ancef)". */
+/** Shorten a checkoff title to a listable name: cut the em-dash/colon
+ *  qualifier. "Cefazolin (Ancef) — mixing & administration" →
+ *  "Cefazolin (Ancef)". */
 export function shortSkillName(title: string): string {
-  let t = title.split('—')[0].split(':')[0].trim()
-  if (t.length > 22) t = `${t.slice(0, 20).trimEnd()}…`
-  return t
+  return title.split('—')[0].split(':')[0].trim()
+}
+
+/** The plain-English needs text for one row. */
+export function needsText(r: SkillsReportRow): string {
+  if (r.missing.length === 0) return 'Complete'
+  if (r.done === 0 && r.missing.length === r.total && r.total > 1)
+    return `Needs all ${r.total} skills`
+  return `Needs: ${r.missing.join(', ')}`
 }
 
 export async function generateProtocolSkillsReportPdf(
@@ -172,36 +173,33 @@ export async function generateProtocolSkillsReportPdf(
     MARGIN,
     y,
   )
-  y += 12
-  /* Legend: the drawn marks, explained once. */
-  drawCheck(MARGIN + 4, y - 3)
-  doc.setFont('helvetica', 'normal')
-  doc.setFontSize(8)
-  doc.setTextColor(...INK_SOFT)
-  doc.text('verified', MARGIN + 12, y)
-  drawBox(MARGIN + 52, y - 3)
-  doc.text('outstanding', MARGIN + 62, y)
-  y += 22
+  y += 24
 
-  /* ── Grid geometry ─────────────────────────────────────────────── */
-  const NAME_W = 148
-  const COUNT_W = 28
-  const ROW_H = 17
-  const HEADER_H = 74 // angled skill labels stay inside this zone
+  /* ── Table geometry: Name | Level | Needs | Done ───────────────── */
+  const C_NAME = MARGIN + 2
+  const NAME_W = 140
+  const C_LEVEL = MARGIN + 150
+  const LEVEL_W = 86
+  const C_NEEDS = MARGIN + 244
+  const C_DONE = W - MARGIN - 2
+  const NEEDS_W = C_DONE - 34 - C_NEEDS
+  const LINE_H = 9.8
   const LIMIT = H - 56
   const PAGE_TOP = 104
 
-  function drawCheck(cx: number, cy: number) {
-    doc.setDrawColor(...BLACK)
-    doc.setLineWidth(1.2)
-    doc.line(cx - 3, cy, cx - 1, cy + 2.4)
-    doc.line(cx - 1, cy + 2.4, cx + 3.4, cy - 3)
-  }
-
-  function drawBox(cx: number, cy: number) {
+  function columnHead() {
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(7)
+    doc.setTextColor(...INK_SOFT)
+    doc.text('NAME', C_NAME, y, { charSpace: 0.6 })
+    doc.text('LEVEL', C_LEVEL, y, { charSpace: 0.6 })
+    doc.text('OUTSTANDING', C_NEEDS, y, { charSpace: 0.6 })
+    doc.text('DONE', C_DONE, y, { align: 'right', charSpace: 0.6 })
+    y += 5
     doc.setDrawColor(...INK)
-    doc.setLineWidth(0.9)
-    doc.rect(cx - 3.5, cy - 3.5, 7, 7)
+    doc.setLineWidth(0.6)
+    doc.line(MARGIN, y, W - MARGIN, y)
+    y += 12
   }
 
   function groupHeader(title: string, count: number, continued: boolean) {
@@ -218,102 +216,57 @@ export async function generateProtocolSkillsReportPdf(
     doc.setDrawColor(...BLACK)
     doc.setLineWidth(0.8)
     doc.line(MARGIN, y, W - MARGIN, y)
-    y += 14
-  }
-
-  /** The level label + angled skill-column headers. Returns column
-   *  center x positions. */
-  function matrixHeader(block: SkillsMatrixBlock): number[] {
-    const n = block.skills.length
-    const colW = (CONTENT_W - NAME_W - COUNT_W) / Math.max(n, 1)
-    const centers = block.skills.map((_, i) => MARGIN + NAME_W + colW * i + colW / 2)
-
-    doc.setFont('helvetica', 'bold')
-    doc.setFontSize(7.5)
-    doc.setTextColor(...INK_SOFT)
-    doc.text(pdfSafe(block.label.toUpperCase()), MARGIN, y + HEADER_H - 4, { charSpace: 0.8 })
-
-    doc.setFont('helvetica', 'normal')
-    doc.setFontSize(7.5)
-    doc.setTextColor(...INK)
-    block.skills.forEach((s, i) => {
-      /* Angled up from the column base so long names clear each other. */
-      doc.text(pdfSafe(s), centers[i] - 2, y + HEADER_H - 8, { angle: 58 })
-    })
-    doc.setFont('helvetica', 'bold')
-    doc.setFontSize(6.5)
-    doc.setTextColor(...INK_SOFT)
-    doc.text('DONE', W - MARGIN - COUNT_W / 2, y + HEADER_H - 4, { align: 'center', charSpace: 0.4 })
-
-    y += HEADER_H
-    doc.setDrawColor(...INK)
-    doc.setLineWidth(0.6)
-    doc.line(MARGIN, y - 1, W - MARGIN, y - 1)
-    y += 3
-    return centers
-  }
-
-  function matrixRows(block: SkillsMatrixBlock, centers: number[], g: SkillsReportGroup, groupRows: number) {
-    block.rows.forEach((r, i) => {
-      if (y + ROW_H > LIMIT) {
-        newPage()
-        groupHeader(g.title, groupRows, true)
-        centers = matrixHeader({ ...block, label: `${block.label} — continued` })
-      }
-      const top = y - 3
-      if (i % 2 === 0) {
-        doc.setFillColor(242, 240, 234)
-        doc.rect(MARGIN - 4, top, CONTENT_W + 8, ROW_H, 'F')
-      }
-      const mid = top + ROW_H / 2
-      doc.setFont('helvetica', 'bold')
-      doc.setFontSize(8.5)
-      doc.setTextColor(...INK)
-      doc.text(pdfSafe(r.name), MARGIN + 2, mid + 3, { maxWidth: NAME_W - 10 })
-      r.cells.forEach((c, k) => {
-        if (c === 'done') drawCheck(centers[k], mid)
-        else if (c === 'missing') drawBox(centers[k], mid)
-        else {
-          doc.setFont('helvetica', 'normal')
-          doc.setFontSize(8)
-          doc.setTextColor(...INK_SOFT)
-          doc.text('–', centers[k], mid + 2.5, { align: 'center' })
-        }
-      })
-      doc.setFont('helvetica', 'normal')
-      doc.setFontSize(8)
-      doc.setTextColor(...INK_SOFT)
-      doc.text(`${r.done}/${r.total}`, W - MARGIN - COUNT_W / 2, mid + 2.5, { align: 'center' })
-      y += ROW_H
-    })
+    y += 13
+    columnHead()
   }
 
   for (const g of input.groups) {
-    const groupRows = g.levels.reduce((n, l) => n + l.rows.length, 0)
-    if (groupRows === 0) continue
-    const blocks = g.levels.filter((l) => l.rows.length > 0)
+    if (g.rows.length === 0) continue
 
-    /* Group header never orphaned: needs its first grid header and a
-       couple of rows beneath it. */
-    const firstNeed = 26 + HEADER_H + Math.min(blocks[0].rows.length, 2) * ROW_H
-    if (y + firstNeed > LIMIT) newPage()
-    groupHeader(g.title, groupRows, false)
+    /* Measure every row first so the group can be kept together when
+       it fits on one page. */
+    doc.setFontSize(8.5)
+    const measured = g.rows.map((r) => {
+      const needs = needsText(r)
+      const needsLines = doc.splitTextToSize(pdfSafe(needs), NEEDS_W) as string[]
+      const nameLines = doc.splitTextToSize(pdfSafe(r.name), NAME_W) as string[]
+      const lines = Math.max(needsLines.length, nameLines.length, 1)
+      return { r, needsLines, nameLines, rowH: lines * LINE_H + 7, complete: r.missing.length === 0 }
+    })
+    const groupH = 36 + measured.reduce((n, m) => n + m.rowH, 0)
+    if (y + groupH > LIMIT && groupH < LIMIT - PAGE_TOP) newPage()
+    else if (y + 36 + measured[0].rowH + (measured[1]?.rowH ?? 0) > LIMIT) newPage()
+    groupHeader(g.title, g.rows.length, false)
 
-    blocks.forEach((block, bi) => {
-      const blockH = HEADER_H + 4 + block.rows.length * ROW_H
-      /* Keep a level grid whole when it fits on one page. */
-      if (y + blockH > LIMIT && blockH < LIMIT - PAGE_TOP) {
+    measured.forEach((m, i) => {
+      if (y + m.rowH > LIMIT) {
         newPage()
-        groupHeader(g.title, groupRows, true)
+        groupHeader(g.title, g.rows.length, true)
       }
-      const centers = matrixHeader(block)
-      matrixRows(block, centers, g, groupRows)
-      if (bi < blocks.length - 1) y += 16
+      const top = y - 8
+      if (i % 2 === 0) {
+        doc.setFillColor(242, 240, 234)
+        doc.rect(MARGIN - 4, top, CONTENT_W + 8, m.rowH, 'F')
+      }
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(8.5)
+      doc.setTextColor(...INK)
+      doc.text(m.nameLines, C_NAME, y)
+      doc.setFont('helvetica', 'normal')
+      doc.setTextColor(...INK_SOFT)
+      doc.text(pdfSafe(m.r.levelLabel), C_LEVEL, y, { maxWidth: LEVEL_W })
+      doc.setFont('helvetica', m.complete ? 'normal' : 'bold')
+      doc.setTextColor(...(m.complete ? INK_SOFT : INK))
+      doc.text(m.needsLines, C_NEEDS, y)
+      doc.setFont('helvetica', 'normal')
+      doc.setTextColor(...INK_SOFT)
+      doc.text(`${m.r.done}/${m.r.total}`, C_DONE, y, { align: 'right' })
+      y += m.rowH
     })
     y += 18
   }
 
-  if (input.groups.every((g) => g.levels.every((l) => l.rows.length === 0))) {
+  if (input.groups.every((g) => g.rows.length === 0)) {
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(10)
     doc.setTextColor(...INK_SOFT)
