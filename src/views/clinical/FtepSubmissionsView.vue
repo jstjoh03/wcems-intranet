@@ -9,6 +9,7 @@ import { useClinical } from '@/composables/useClinical'
 import { useClinicalDocs } from '@/composables/useClinicalDocs'
 import { useFtep } from '@/composables/useFtep'
 import { generateFtepReportPdf } from '@/lib/ftepReportPdf'
+import { generateFtoEvalPdf } from '@/lib/ftoEvalPdf'
 import { icrRequirementPhrase, icrTargetFor } from '@/constants/pipelineGates'
 import { FTO_EVAL_AREAS, FTO_EVAL_NARRATIVES, type FtoEvalPayload } from '@/constants/ftepForms'
 import type { FtepReport } from '@/types'
@@ -259,6 +260,37 @@ function ftoEvalAvg(e: FtoEvalRow): string {
     .filter((s): s is number => typeof s === 'number')
   if (!scores.length) return '—'
   return (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(2)
+}
+
+const ftoEvalPdfBusy = ref<string | null>(null)
+
+/** Attributed = clinical file copy; !attributed = shareable FTO copy. */
+async function openFtoEvalPdf(
+  e: FtoEvalRow,
+  mode: 'view' | 'download',
+  attributed = true,
+) {
+  if (ftoEvalPdfBusy.value) return
+  ftoEvalPdfBusy.value = e.id
+  try {
+    const doc = await generateFtoEvalPdf({
+      ftoName: e.fto_name,
+      traineeName: nameOf(e.trainee_id),
+      phase: e.phase,
+      submittedAt: e.created_at,
+      payload: e.payload,
+      attributed,
+    })
+    if (mode === 'view') {
+      window.open(doc.output('bloburl'), '_blank', 'noopener')
+    } else {
+      const safe = e.fto_name.replace(/\s+/g, '_').replace(/[^\w-]/g, '')
+      const date = e.created_at.slice(0, 10)
+      doc.save(`WCEMS_FTO_Eval_${safe}_${date}${attributed ? '' : '_FTO_copy'}.pdf`)
+    }
+  } finally {
+    ftoEvalPdfBusy.value = null
+  }
 }
 
 async function markFtoEvalReviewed(e: FtoEvalRow) {
@@ -584,6 +616,18 @@ async function openPdf(r: FtepReport, mode: 'view' | 'download') {
               <span v-if="e.reviewed_at" class="fs__reviewed"><Check :size="11" :stroke-width="2.5" /> reviewed</span>
             </span>
             <span class="fs__when">{{ new Date(e.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) }}</span>
+            <span
+              class="fs__dl"
+              role="button"
+              title="Open the evaluation PDF"
+              @click.stop="openFtoEvalPdf(e, 'view')"
+            ><FileText :size="13" :stroke-width="2" /></span>
+            <span
+              class="fs__dl"
+              role="button"
+              title="Download PDF"
+              @click.stop="openFtoEvalPdf(e, 'download')"
+            ><Download :size="13" :stroke-width="2" /></span>
           </button>
           <div v-if="ftoEvalOpen === e.id" class="fs__evaldetail">
             <div v-for="a in FTO_EVAL_AREAS" :key="a.no" class="fs__evalrow">
@@ -597,9 +641,19 @@ async function openPdf(r: FtepReport, mode: 'view' | 'download') {
                 <p>{{ e.payload.narratives[n.key] }}</p>
               </div>
             </div>
-            <button v-if="!e.reviewed_at" type="button" class="fs__triage-btn" @click="markFtoEvalReviewed(e)">
-              Mark reviewed
-            </button>
+            <div class="fs__evalactions">
+              <button v-if="!e.reviewed_at" type="button" class="fs__triage-btn" @click="markFtoEvalReviewed(e)">
+                Mark reviewed
+              </button>
+              <button
+                type="button"
+                class="fs__triage-btn"
+                :disabled="ftoEvalPdfBusy === e.id"
+                @click="openFtoEvalPdf(e, 'download', false)"
+              >
+                FTO copy (PDF, no trainee name)
+              </button>
+            </div>
           </div>
         </template>
         <div v-if="ftoEvalRows.length === 0" class="fs__empty">
@@ -1007,6 +1061,12 @@ async function openPdf(r: FtepReport, mode: 'view' | 'download') {
   color: var(--color-muted-soft);
 }
 .fs__kindchip--eval { background: oklch(0.94 0.03 300); color: oklch(0.42 0.12 300); }
+.fs__evalactions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
 .fs__evaldetail {
   padding: 12px 16px;
   border-bottom: 1px solid var(--color-line-soft);
