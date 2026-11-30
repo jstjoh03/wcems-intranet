@@ -50,6 +50,8 @@ export interface SkillsReportRow {
   missing: string[]
   done: number
   total: number
+  /** Flag line under the name, e.g. "On duty Dec 4 · Dec 7". */
+  note?: string
 }
 
 export interface SkillsReportGroup {
@@ -230,7 +232,8 @@ export async function generateProtocolSkillsReportPdf(
       const needs = needsText(r)
       const needsLines = doc.splitTextToSize(pdfSafe(needs), NEEDS_W) as string[]
       const nameLines = doc.splitTextToSize(pdfSafe(r.name), NAME_W) as string[]
-      const lines = Math.max(needsLines.length, nameLines.length, 1)
+      const nameBlock = nameLines.length + (r.note ? 1 : 0)
+      const lines = Math.max(needsLines.length, nameBlock, 1)
       return { r, needsLines, nameLines, rowH: lines * LINE_H + 7, complete: r.missing.length === 0 }
     })
     const groupH = 36 + measured.reduce((n, m) => n + m.rowH, 0)
@@ -252,6 +255,12 @@ export async function generateProtocolSkillsReportPdf(
       doc.setFontSize(8.5)
       doc.setTextColor(...INK)
       doc.text(m.nameLines, C_NAME, y)
+      if (m.r.note) {
+        doc.setFont('helvetica', 'bolditalic')
+        doc.setFontSize(7.5)
+        doc.text(pdfSafe(m.r.note), C_NAME, y + m.nameLines.length * LINE_H)
+        doc.setFontSize(8.5)
+      }
       doc.setFont('helvetica', 'normal')
       doc.setTextColor(...INK_SOFT)
       doc.text(pdfSafe(m.r.levelLabel), C_LEVEL, y, { maxWidth: LEVEL_W })

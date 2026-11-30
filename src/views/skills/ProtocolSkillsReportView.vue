@@ -50,17 +50,59 @@ function levelRank(certLevel: string): number {
   return i === -1 ? 99 : i
 }
 
-/* Employment type isn't on PipelinePerson — one lookup. */
+/* Employment type and role aren't on PipelinePerson — one lookup.
+   role='admin' = office staff (chiefs, directors, clinical, HR):
+   excluded from this report, Clinical Development verifies them
+   directly in the office (Justin, 2026-11-30). */
 const employmentByUser = ref<Record<string, string>>({})
+const officeUsers = ref<Set<string>>(new Set())
 onMounted(async () => {
   if (auth.usingDevStub) return
-  const { data } = await supabase.from('app_users').select('id, employment_type').eq('active', true)
+  const { data } = await supabase
+    .from('app_users')
+    .select('id, employment_type, role')
+    .eq('active', true)
   const map: Record<string, string> = {}
-  for (const u of (data ?? []) as { id: string; employment_type: string | null }[]) {
+  const office = new Set<string>()
+  for (const u of (data ?? []) as { id: string; employment_type: string | null; role: string }[]) {
     map[u.id] = u.employment_type ?? 'full_time'
+    if (u.role === 'admin') office.add(u.id)
   }
   employmentByUser.value = map
+  officeUsers.value = office
 })
+
+/* Upcoming scheduled shifts — flags when an outstanding part-timer
+   will actually be on a truck. First 3 working dates in the next 45
+   days (pickups, trades, rotation slots; not student/rider rides). */
+const upcomingByUser = ref<Record<string, string[]>>({})
+onMounted(async () => {
+  if (auth.usingDevStub) return
+  const horizon = new Date(Date.now() + 45 * 86400000).toISOString().slice(0, 10)
+  const { data } = await supabase
+    .from('sched_entries')
+    .select('user_id, work_date')
+    .eq('status', 'scheduled')
+    .in('kind', ['pickup', 'trade', 'rotation'])
+    .gte('work_date', new Date().toISOString().slice(0, 10))
+    .lte('work_date', horizon)
+    .order('work_date', { ascending: true })
+  const map: Record<string, string[]> = {}
+  for (const e of (data ?? []) as { user_id: string | null; work_date: string }[]) {
+    if (!e.user_id) continue
+    const list = (map[e.user_id] ??= [])
+    if (list.length < 3 && !list.includes(e.work_date)) list.push(e.work_date)
+  }
+  upcomingByUser.value = map
+})
+
+function onDutyNote(userId: string): string | undefined {
+  const dates = upcomingByUser.value[userId]
+  if (!dates?.length) return undefined
+  const fmt = (d: string) =>
+    new Date(`${d}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  return `On duty ${dates.map(fmt).join(' · ')}`
+}
 
 const incompleteOnly = ref(true)
 
@@ -75,6 +117,7 @@ const allRows = computed<PersonRow[]>(() => {
   const out: PersonRow[] = []
   for (const p of clinicalPeople.value) {
     if (!p.active) continue
+    if (officeUsers.value.has(p.userId)) continue
     const level = p.record.certLevel ?? ''
     const skills = ps.skillsForLevel(level)
     if (!skills.length) continue
@@ -84,11 +127,13 @@ const allRows = computed<PersonRow[]>(() => {
       if (ps.verificationFor(p.userId, k.id)?.overall === 'pass') done++
       else missing.push(shortSkillName(k.title))
     }
+    const fullTime = (employmentByUser.value[p.userId] ?? 'full_time') === 'full_time'
     out.push({
       userId: p.userId,
       name: p.fullName,
       shift: p.shift === 'A' || p.shift === 'B' || p.shift === 'C' ? p.shift : null,
-      fullTime: (employmentByUser.value[p.userId] ?? 'full_time') === 'full_time',
+      fullTime,
+      note: fullTime ? undefined : onDutyNote(p.userId),
       levelLabel: levelLabelFor(level),
       rank: levelRank(level),
       done,
@@ -172,7 +217,7 @@ function emailHtml(): string {
       const trs = people
         .map(
           (r, i) => `<tr style="background:${i % 2 === 0 ? '#f3f1ea' : '#ffffff'};">
-            <td style="padding:7px 10px;font-weight:600;color:#182644;white-space:nowrap;vertical-align:top;">${r.name}</td>
+            <td style="padding:7px 10px;font-weight:600;color:#182644;white-space:nowrap;vertical-align:top;">${r.name}${r.note ? `<div style="font-size:11px;font-weight:700;font-style:italic;color:#a8842c;">${r.note}</div>` : ''}</td>
             <td style="padding:7px 10px;color:#5a5f6b;white-space:nowrap;vertical-align:top;">${r.levelLabel}</td>
             <td style="padding:7px 10px;color:#273142;">${needsText(r)}</td>
             <td style="padding:7px 10px;color:#5a5f6b;text-align:center;vertical-align:top;">${r.done}/${r.total}</td>
@@ -270,6 +315,7 @@ async function sendToSupervisors() {
           <input v-model="incompleteOnly" type="checkbox" />
           Incomplete only
         </label>
+        <span class="sr__hint">Office staff excluded — verified directly by Clinical Development</span>
         <div class="sr__actions">
           <button type="button" class="sr__btn" @click="openPdf"><FileDown :size="14" /> PDF</button>
           <button
@@ -308,7 +354,10 @@ async function sendToSupervisors() {
             </thead>
             <tbody>
               <tr v-for="r in g.rows" :key="r.userId">
-                <td class="sr__name">{{ r.name }}</td>
+                <td class="sr__name">
+                  {{ r.name }}
+                  <div v-if="r.note" class="sr__onduty">{{ r.note }}</div>
+                </td>
                 <td class="sr__level">{{ r.levelLabel }}</td>
                 <td class="sr__needs" :class="{ 'sr__needs--done': r.missing.length === 0 }">
                   {{ needsText(r) }}
@@ -363,6 +412,14 @@ async function sendToSupervisors() {
 }
 .sr__stat { font-size: 13px; color: var(--color-ink-soft); }
 .sr__stat b { color: var(--color-ink); }
+.sr__hint { font-size: 11.5px; color: var(--color-muted); font-style: italic; }
+.sr__onduty {
+  font-size: 11px;
+  font-weight: 700;
+  font-style: italic;
+  color: var(--color-gold-700, #a8842c);
+  white-space: nowrap;
+}
 .sr__toggle {
   display: inline-flex;
   align-items: center;
