@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowLeft, FileDown, Send } from 'lucide-vue-next'
+import { ArrowLeft, Check, FileDown, Send } from 'lucide-vue-next'
 import { supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/auth'
 import { useClinical } from '@/composables/useClinical'
@@ -9,16 +9,18 @@ import { useSkillsDay } from '@/composables/useSkillsDay'
 import { useProtocolSkills } from '@/composables/useProtocolSkills'
 import {
   generateProtocolSkillsReportPdf,
+  shortSkillName,
+  type SkillCell,
   type SkillsReportGroup,
-  type SkillsReportRow,
 } from '@/lib/protocolSkillsReportPdf'
 
 /**
- * Protocol-skills completion report — who's done, who still owes what.
- * Full-time crews sectioned by shift with levels inside; part-time &
- * volunteers at the bottom. One click to the letterhead PDF, one more
- * to mail it to every supervisor (each chases their own shift).
- * Campaign-driven, so every future skills check gets this for free.
+ * Protocol-skills completion report — a CHECKLIST GRID per level: rows
+ * are people, columns are the level's skills, check = verified, empty
+ * box = outstanding. Read down a column to see who owes a skill.
+ * Full-time sectioned by shift, part-time & volunteers at the bottom.
+ * One click to the letterhead PDF, one more to mail it to every
+ * supervisor. Campaign-driven: future skills checks inherit it.
  */
 
 const router = useRouter()
@@ -31,15 +33,15 @@ const allowed = computed(() => canEdit.value || skillsDay.isEvaluator.value)
 const ready = computed(() => clinReady.value && ps.ready.value)
 
 /* Display grouping: Paramedic and Licensed Paramedic share one list
-   (Justin, 2026-11-30 — the split adds nothing in a completion chase;
-   each person's checkoffs still come from their own cert level). */
+   (Justin, 2026-11-30); each person's checkoffs still come from their
+   own cert level. */
 const DISPLAY_LEVELS: { label: string; keys: string[] }[] = [
   { label: 'EMT', keys: ['EMT-B'] },
   { label: 'Advanced EMT', keys: ['ADV EMT'] },
   { label: 'Paramedic', keys: ['EMT-P', 'LP'] },
 ]
 
-/* Employment type isn't on PipelinePerson — one paged-free lookup. */
+/* Employment type isn't on PipelinePerson — one lookup. */
 const employmentByUser = ref<Record<string, string>>({})
 onMounted(async () => {
   if (auth.usingDevStub) return
@@ -53,68 +55,89 @@ onMounted(async () => {
 
 const incompleteOnly = ref(true)
 
-interface PersonRow extends SkillsReportRow {
+interface Person {
   userId: string
+  name: string
   shift: string | null
   fullTime: boolean
   levelKey: string
 }
 
-const allRows = computed<PersonRow[]>(() => {
-  const out: PersonRow[] = []
-  for (const p of clinicalPeople.value) {
-    if (!p.active) continue
-    const level = p.record.certLevel
-    const skills = ps.skillsForLevel(level)
-    if (!skills.length) continue
-    const missing: string[] = []
-    let done = 0
-    for (const k of skills) {
-      const v = ps.verificationFor(p.userId, k.id)
-      if (v?.overall === 'pass') done++
-      else missing.push(k.title)
-    }
-    out.push({
+const people = computed<Person[]>(() =>
+  clinicalPeople.value
+    .filter((p) => p.active && ps.skillsForLevel(p.record.certLevel).length > 0)
+    .map((p) => ({
       userId: p.userId,
       name: p.fullName,
       shift: p.shift === 'A' || p.shift === 'B' || p.shift === 'C' ? p.shift : null,
       fullTime: (employmentByUser.value[p.userId] ?? 'full_time') === 'full_time',
-      levelKey: level ?? '',
-      levelLabel: DISPLAY_LEVELS.find((l) => l.keys.includes(level ?? ''))?.label ?? (level ?? '—'),
-      done,
-      total: skills.length,
-      missing,
-    })
+      levelKey: p.record.certLevel ?? '',
+    })),
+)
+
+const totals = computed(() => {
+  let complete = 0
+  for (const p of people.value) {
+    const skills = ps.skillsForLevel(p.levelKey)
+    if (skills.every((k) => ps.verificationFor(p.userId, k.id)?.overall === 'pass')) complete++
   }
-  return out
+  return { people: people.value.length, complete }
 })
 
-const totals = computed(() => ({
-  people: allRows.value.length,
-  complete: allRows.value.filter((r) => r.done === r.total).length,
-}))
-
-function levelSections(rows: PersonRow[]): { label: string; rows: PersonRow[] }[] {
-  const shown = incompleteOnly.value ? rows.filter((r) => r.done !== r.total) : rows
-  return DISPLAY_LEVELS.map((l) => ({
-    label: l.label,
-    rows: shown
-      .filter((r) => l.keys.includes(r.levelKey))
-      .sort((a, b) => a.name.localeCompare(b.name)),
-  })).filter((l) => l.rows.length > 0)
+interface MatrixRow {
+  userId: string
+  name: string
+  cells: SkillCell[]
+  done: number
+  total: number
+}
+interface MatrixBlock {
+  label: string
+  skills: string[]
+  skillsFull: string[]
+  rows: MatrixRow[]
 }
 
-const groups = computed<(SkillsReportGroup & { levels: { label: string; rows: PersonRow[] }[] })[]>(() => {
-  const ft = allRows.value.filter((r) => r.fullTime)
-  const rest = allRows.value.filter((r) => !r.fullTime)
-  const out = [
-    { title: 'Shift A — full-time', levels: levelSections(ft.filter((r) => r.shift === 'A')) },
-    { title: 'Shift B — full-time', levels: levelSections(ft.filter((r) => r.shift === 'B')) },
-    { title: 'Shift C — full-time', levels: levelSections(ft.filter((r) => r.shift === 'C')) },
-    { title: 'Full-time — no shift assigned', levels: levelSections(ft.filter((r) => !r.shift)) },
-    { title: 'Part-time & volunteers', levels: levelSections(rest) },
-  ]
-  return out.filter((g) => g.levels.length > 0)
+function matrixFor(persons: Person[]): MatrixBlock[] {
+  return DISPLAY_LEVELS.map((lvl) => {
+    /* Column set: every active checkoff any of this display level's
+       cert levels requires, in board order. */
+    const cols = ps.activeCheckoffs.value.filter((k) =>
+      k.requiredLevels.some((rl) => lvl.keys.includes(rl)),
+    )
+    if (!cols.length) return { label: lvl.label, skills: [], skillsFull: [], rows: [] }
+    let rows: MatrixRow[] = persons
+      .filter((p) => lvl.keys.includes(p.levelKey))
+      .map((p) => {
+        const cells: SkillCell[] = cols.map((k) => {
+          if (!k.requiredLevels.includes(p.levelKey)) return 'na'
+          return ps.verificationFor(p.userId, k.id)?.overall === 'pass' ? 'done' : 'missing'
+        })
+        const required = cells.filter((c) => c !== 'na').length
+        const done = cells.filter((c) => c === 'done').length
+        return { userId: p.userId, name: p.name, cells, done, total: required }
+      })
+      .sort((a, b) => a.name.localeCompare(b.name))
+    if (incompleteOnly.value) rows = rows.filter((r) => r.done !== r.total)
+    return {
+      label: lvl.label,
+      skills: cols.map((k) => shortSkillName(k.title)),
+      skillsFull: cols.map((k) => k.title),
+      rows,
+    }
+  }).filter((b) => b.rows.length > 0)
+}
+
+const groups = computed<(SkillsReportGroup & { levels: MatrixBlock[] })[]>(() => {
+  const ft = people.value.filter((p) => p.fullTime)
+  const rest = people.value.filter((p) => !p.fullTime)
+  return [
+    { title: 'Shift A — full-time', levels: matrixFor(ft.filter((p) => p.shift === 'A')) },
+    { title: 'Shift B — full-time', levels: matrixFor(ft.filter((p) => p.shift === 'B')) },
+    { title: 'Shift C — full-time', levels: matrixFor(ft.filter((p) => p.shift === 'C')) },
+    { title: 'Full-time — no shift assigned', levels: matrixFor(ft.filter((p) => !p.shift)) },
+    { title: 'Part-time & volunteers', levels: matrixFor(rest) },
+  ].filter((g) => g.levels.length > 0)
 })
 
 function fmtDue(iso: string | null): string {
@@ -157,34 +180,49 @@ const sendBusy = ref(false)
 const sendMsg = ref<string | null>(null)
 const sendErr = ref<string | null>(null)
 
+function cellGlyph(c: SkillCell): string {
+  return c === 'done' ? '✓' : c === 'missing' ? '☐' : '–'
+}
+
 function emailHtml(): string {
   const due = ps.activeCampaign.value?.dueBy
-  const rows = groups.value
+  const th = (txt: string) =>
+    `<th style="padding:6px 6px;font-size:10px;line-height:1.25;letter-spacing:0.03em;color:#5a5f6b;border-bottom:1.5px solid #182644;text-align:center;vertical-align:bottom;max-width:86px;">${txt}</th>`
+  const sections = groups.value
     .map((g) => {
-      const people = g.levels.flatMap((l) => l.rows).filter((r) => r.done !== r.total)
-      if (!people.length) return ''
-      const trs = people
-        .map(
-          (r, i) => `<tr style="background:${i % 2 === 0 ? '#f3f1ea' : '#ffffff'};">
-            <td style="padding:7px 12px;font-weight:600;color:#182644;white-space:nowrap;vertical-align:top;">${r.name}</td>
-            <td style="padding:7px 12px;color:#5a5f6b;white-space:nowrap;vertical-align:top;">${r.levelLabel}</td>
-            <td style="padding:7px 12px;color:#273142;">${r.missing.join(', ')}</td>
-          </tr>`,
-        )
+      const tables = g.levels
+        .map((b) => {
+          const rows = b.rows.filter((r) => r.done !== r.total)
+          if (!rows.length) return ''
+          const trs = rows
+            .map(
+              (r, i) => `<tr style="background:${i % 2 === 0 ? '#f3f1ea' : '#ffffff'};">
+                <td style="padding:6px 10px;font-weight:600;color:#182644;white-space:nowrap;">${r.name}</td>
+                ${r.cells
+                  .map(
+                    (c) =>
+                      `<td style="padding:6px 6px;text-align:center;font-size:14px;color:${c === 'missing' ? '#182644' : '#8a8f99'};">${cellGlyph(c)}</td>`,
+                  )
+                  .join('')}
+                <td style="padding:6px 10px;text-align:center;color:#5a5f6b;white-space:nowrap;">${r.done}/${r.total}</td>
+              </tr>`,
+            )
+            .join('')
+          return `<p style="margin:14px 0 4px;font-size:12px;letter-spacing:0.08em;color:#5a5f6b;"><b>${b.label.toUpperCase()}</b></p>
+            <table style="border-collapse:collapse;width:100%;font-size:13px;border:1px solid #e6e2d8;">
+              <tr>
+                ${th('NAME')}${b.skills.map((s) => th(s)).join('')}${th('DONE')}
+              </tr>
+              ${trs}
+            </table>`
+        })
         .join('')
-      return `<p style="margin:16px 0 5px;font-weight:700;color:#182644;">${g.title} — ${people.length} outstanding</p>
-        <table style="border-collapse:collapse;width:100%;font-size:13px;border:1px solid #e6e2d8;">
-          <tr>
-            <th style="text-align:left;padding:6px 12px;font-size:10px;letter-spacing:0.08em;color:#5a5f6b;border-bottom:1.5px solid #182644;">NAME</th>
-            <th style="text-align:left;padding:6px 12px;font-size:10px;letter-spacing:0.08em;color:#5a5f6b;border-bottom:1.5px solid #182644;">LEVEL</th>
-            <th style="text-align:left;padding:6px 12px;font-size:10px;letter-spacing:0.08em;color:#5a5f6b;border-bottom:1.5px solid #182644;">OUTSTANDING SKILLS</th>
-          </tr>
-          ${trs}
-        </table>`
+      if (!tables) return ''
+      return `<p style="margin:20px 0 2px;font-weight:700;color:#182644;border-bottom:2px solid #182644;padding-bottom:4px;">${g.title}</p>${tables}`
     })
     .join('')
   return `
-  <div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;line-height:1.5;color:#273142;max-width:680px;">
+  <div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;line-height:1.5;color:#273142;max-width:720px;">
     <div style="border-bottom:3px solid #182644;padding-bottom:10px;margin-bottom:14px;">
       <div style="font-size:17px;font-weight:700;color:#182644;letter-spacing:0.04em;">WALLER COUNTY EMS</div>
       <div style="font-size:11px;letter-spacing:0.14em;color:#a8842c;font-weight:600;">CLINICAL DEVELOPMENT</div>
@@ -192,9 +230,10 @@ function emailHtml(): string {
     <p>Supervisors,</p>
     <p>Below are the employees who have <b>not yet completed</b> their hands-on skills verification
     for <b>${ps.activeCampaign.value?.title ?? 'the active skills campaign'}</b>
-    (due ${fmtDue(due ?? null)}). Please get your crews scheduled with an evaluator —
-    any evaluator can run the check-off from the portal's Skills board. The full report is attached.</p>
-    ${rows || '<p><b>Everyone is complete.</b></p>'}
+    (due ${fmtDue(due ?? null)}). ✓&nbsp;=&nbsp;verified, ☐&nbsp;=&nbsp;outstanding. Please get your
+    crews scheduled with an evaluator — any evaluator can run the check-off from the portal's
+    Skills board. The full report is attached.</p>
+    ${sections || '<p><b>Everyone is complete.</b></p>'}
     <p style="margin-top:16px;">Thank you,<br/><b>Clinical Development</b><br/>Waller County EMS</p>
   </div>`
 }
@@ -263,6 +302,7 @@ async function sendToSupervisors() {
 
       <div class="sr__bar">
         <span class="sr__stat"><b>{{ totals.complete }}</b> of <b>{{ totals.people }}</b> complete</span>
+        <span class="sr__legend"><Check :size="12" /> verified · <span class="sr__legend-box" /> outstanding</span>
         <label class="sr__toggle">
           <input v-model="incompleteOnly" type="checkbox" />
           Incomplete only
@@ -293,31 +333,40 @@ async function sendToSupervisors() {
           <span class="sr__group-title">{{ g.title }}</span>
           <span class="sr__group-n">{{ g.levels.reduce((n, l) => n + l.rows.length, 0) }}</span>
         </div>
-        <template v-for="lvl in g.levels" :key="lvl.label">
-          <div class="sr__lvl">{{ lvl.label }}</div>
-          <div
-            v-for="r in lvl.rows"
-            :key="r.userId"
-            class="sr__row"
-            :class="{ 'sr__row--done': r.done === r.total }"
-          >
-            <span class="sr__name">{{ r.name }}</span>
-            <span class="sr__detail">
-              <template v-if="r.done === r.total">Complete</template>
-              <template v-else>Outstanding: {{ r.missing.join(', ') }}</template>
-            </span>
-            <span class="sr__count">{{ r.done }}/{{ r.total }}</span>
+        <div v-for="b in g.levels" :key="b.label" class="sr__blockwrap">
+          <div class="sr__lvl">{{ b.label }}</div>
+          <div class="sr__scroll">
+            <table class="sr__grid">
+              <thead>
+                <tr>
+                  <th class="sr__th sr__th--name">Name</th>
+                  <th v-for="(s, i) in b.skills" :key="i" class="sr__th" :title="b.skillsFull[i]">{{ s }}</th>
+                  <th class="sr__th sr__th--n">Done</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="r in b.rows" :key="r.userId">
+                  <td class="sr__name">{{ r.name }}</td>
+                  <td v-for="(c, i) in r.cells" :key="i" class="sr__cell" :class="`sr__cell--${c}`">
+                    <Check v-if="c === 'done'" :size="14" />
+                    <span v-else-if="c === 'missing'" class="sr__box" />
+                    <span v-else class="sr__na">–</span>
+                  </td>
+                  <td class="sr__count">{{ r.done }}/{{ r.total }}</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
-        </template>
+        </div>
       </section>
     </template>
   </div>
 </template>
 
 <style scoped>
-/* Sortren register: hairline rows, uppercase micro-labels, no chrome. */
+/* Sortren register: hairline-joined grid, zebra rows, no chrome. */
 .sr {
-  max-width: 980px;
+  max-width: 1080px;
   margin: 0 auto;
   padding: 24px 16px 80px;
 }
@@ -354,6 +403,8 @@ async function sendToSupervisors() {
 }
 .sr__stat { font-size: 13px; color: var(--color-ink-soft); }
 .sr__stat b { color: var(--color-ink); }
+.sr__legend { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--color-muted); }
+.sr__legend-box { display: inline-block; width: 10px; height: 10px; border: 1.5px solid var(--color-ink-soft); }
 .sr__toggle {
   display: inline-flex;
   align-items: center;
@@ -387,7 +438,7 @@ async function sendToSupervisors() {
 .sr__err { margin-top: 10px; font-size: 12.5px; color: #b3261e; }
 .sr__empty { padding: 36px 0; text-align: center; color: var(--color-muted); font-size: 13px; }
 
-.sr__group { margin-top: 26px; }
+.sr__group { margin-top: 28px; }
 .sr__group-hd {
   display: flex;
   align-items: baseline;
@@ -403,8 +454,8 @@ async function sendToSupervisors() {
   color: var(--color-ink);
 }
 .sr__group-n { font-size: 12px; color: var(--color-muted); }
+.sr__blockwrap { margin-top: 12px; }
 .sr__lvl {
-  margin-top: 12px;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -412,20 +463,34 @@ async function sendToSupervisors() {
   color: var(--color-muted);
   padding-bottom: 4px;
 }
-.sr__row {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  padding: 8px 2px;
-  border-bottom: 1px solid var(--color-line-soft);
+.sr__scroll { overflow-x: auto; }
+.sr__grid { border-collapse: collapse; width: 100%; min-width: 620px; background: var(--color-surface); }
+.sr__th {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-ink-soft);
+  border-bottom: 1.5px solid var(--color-ink);
+  padding: 6px 6px 6px;
+  text-align: center;
+  vertical-align: bottom;
+  line-height: 1.25;
+  max-width: 96px;
 }
-.sr__name { flex: 0 0 180px; font-size: 13px; font-weight: 700; color: var(--color-ink); }
-.sr__detail { flex: 1; min-width: 0; font-size: 12.5px; color: var(--color-ink-soft); }
-.sr__row--done .sr__name { font-weight: 600; }
-.sr__row--done .sr__detail { color: var(--color-muted); }
-.sr__count { font-size: 12px; color: var(--color-muted); font-variant-numeric: tabular-nums; }
-@media (max-width: 560px) {
-  .sr__name { flex-basis: 100%; }
-  .sr__row { flex-wrap: wrap; row-gap: 2px; }
+.sr__th--name { text-align: left; padding-left: 8px; }
+.sr__th--n { max-width: none; }
+.sr__grid tbody tr:nth-child(odd) { background: color-mix(in oklab, var(--color-line-soft) 38%, var(--color-surface)); }
+.sr__name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-ink);
+  padding: 7px 10px 7px 8px;
+  white-space: nowrap;
 }
+.sr__cell { text-align: center; padding: 5px 6px; color: var(--color-success-600, #1b6e4b); }
+.sr__cell--missing { color: var(--color-ink); }
+.sr__box { display: inline-block; width: 11px; height: 11px; border: 1.5px solid var(--color-ink); }
+.sr__na { color: var(--color-muted); }
+.sr__count { font-size: 12px; color: var(--color-muted); text-align: center; padding: 5px 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 </style>
