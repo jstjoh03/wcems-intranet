@@ -30,11 +30,13 @@ const ps = useProtocolSkills()
 const allowed = computed(() => canEdit.value || skillsDay.isEvaluator.value)
 const ready = computed(() => clinReady.value && ps.ready.value)
 
-const LEVELS: { key: string; label: string }[] = [
-  { key: 'EMT-B', label: 'EMT' },
-  { key: 'ADV EMT', label: 'Advanced EMT' },
-  { key: 'EMT-P', label: 'Paramedic' },
-  { key: 'LP', label: 'Licensed Paramedic' },
+/* Display grouping: Paramedic and Licensed Paramedic share one list
+   (Justin, 2026-11-30 — the split adds nothing in a completion chase;
+   each person's checkoffs still come from their own cert level). */
+const DISPLAY_LEVELS: { label: string; keys: string[] }[] = [
+  { label: 'EMT', keys: ['EMT-B'] },
+  { label: 'Advanced EMT', keys: ['ADV EMT'] },
+  { label: 'Paramedic', keys: ['EMT-P', 'LP'] },
 ]
 
 /* Employment type isn't on PipelinePerson — one paged-free lookup. */
@@ -78,7 +80,7 @@ const allRows = computed<PersonRow[]>(() => {
       shift: p.shift === 'A' || p.shift === 'B' || p.shift === 'C' ? p.shift : null,
       fullTime: (employmentByUser.value[p.userId] ?? 'full_time') === 'full_time',
       levelKey: level ?? '',
-      levelLabel: LEVELS.find((l) => l.key === level)?.label ?? (level ?? '—'),
+      levelLabel: DISPLAY_LEVELS.find((l) => l.keys.includes(level ?? ''))?.label ?? (level ?? '—'),
       done,
       total: skills.length,
       missing,
@@ -94,10 +96,10 @@ const totals = computed(() => ({
 
 function levelSections(rows: PersonRow[]): { label: string; rows: PersonRow[] }[] {
   const shown = incompleteOnly.value ? rows.filter((r) => r.done !== r.total) : rows
-  return LEVELS.map((l) => ({
+  return DISPLAY_LEVELS.map((l) => ({
     label: l.label,
     rows: shown
-      .filter((r) => r.levelKey === l.key)
+      .filter((r) => l.keys.includes(r.levelKey))
       .sort((a, b) => a.name.localeCompare(b.name)),
   })).filter((l) => l.rows.length > 0)
 }
@@ -161,10 +163,24 @@ function emailHtml(): string {
     .map((g) => {
       const people = g.levels.flatMap((l) => l.rows).filter((r) => r.done !== r.total)
       if (!people.length) return ''
-      const lis = people
-        .map((r) => `<li><b>${r.name}</b> (${r.levelLabel}) — owes ${r.missing.join(', ')}</li>`)
+      const trs = people
+        .map(
+          (r, i) => `<tr style="background:${i % 2 === 0 ? '#f3f1ea' : '#ffffff'};">
+            <td style="padding:7px 12px;font-weight:600;color:#182644;white-space:nowrap;vertical-align:top;">${r.name}</td>
+            <td style="padding:7px 12px;color:#5a5f6b;white-space:nowrap;vertical-align:top;">${r.levelLabel}</td>
+            <td style="padding:7px 12px;color:#273142;">${r.missing.join(', ')}</td>
+          </tr>`,
+        )
         .join('')
-      return `<p style="margin:12px 0 2px"><b>${g.title}</b></p><ul style="margin:4px 0">${lis}</ul>`
+      return `<p style="margin:16px 0 5px;font-weight:700;color:#182644;">${g.title} — ${people.length} outstanding</p>
+        <table style="border-collapse:collapse;width:100%;font-size:13px;border:1px solid #e6e2d8;">
+          <tr>
+            <th style="text-align:left;padding:6px 12px;font-size:10px;letter-spacing:0.08em;color:#5a5f6b;border-bottom:1.5px solid #182644;">NAME</th>
+            <th style="text-align:left;padding:6px 12px;font-size:10px;letter-spacing:0.08em;color:#5a5f6b;border-bottom:1.5px solid #182644;">LEVEL</th>
+            <th style="text-align:left;padding:6px 12px;font-size:10px;letter-spacing:0.08em;color:#5a5f6b;border-bottom:1.5px solid #182644;">OUTSTANDING SKILLS</th>
+          </tr>
+          ${trs}
+        </table>`
     })
     .join('')
   return `
@@ -288,7 +304,7 @@ async function sendToSupervisors() {
             <span class="sr__name">{{ r.name }}</span>
             <span class="sr__detail">
               <template v-if="r.done === r.total">Complete</template>
-              <template v-else>owes {{ r.missing.join(', ') }}</template>
+              <template v-else>Outstanding: {{ r.missing.join(', ') }}</template>
             </span>
             <span class="sr__count">{{ r.done }}/{{ r.total }}</span>
           </div>

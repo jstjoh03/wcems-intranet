@@ -21,7 +21,6 @@ function pdfSafe(s: string): string {
 const BLACK: [number, number, number] = [20, 20, 20]
 const INK: [number, number, number] = [35, 35, 35]
 const INK_SOFT: [number, number, number] = [85, 85, 85]
-const LINE: [number, number, number] = [200, 200, 200]
 
 async function loadImageAsBase64(url: string): Promise<string | null> {
   try {
@@ -158,56 +157,119 @@ export async function generateProtocolSkillsReportPdf(
   )
   y += 22
 
-  for (const g of input.groups) {
-    const groupRows = g.levels.reduce((n, l) => n + l.rows.length, 0)
-    if (groupRows === 0) continue
-    needRoom(50)
+  /* Rows pre-measured so each level block can be kept together on one
+     page (the lists read as units; a mid-list break loses the reader,
+     especially in B&W print). Zebra banding separates the names. */
+  const LIMIT = H - 56
+  const PAGE_TOP = 104 // y right after pageHeader()
+  const LINE_H = 9.8
+
+  interface MeasuredRow {
+    name: string
+    detailLines: string[]
+    complete: boolean
+    count: string
+    rowH: number
+  }
+
+  function measure(rows: SkillsReportRow[]): MeasuredRow[] {
+    doc.setFontSize(8.5)
+    return rows.map((r) => {
+      const complete = r.done === r.total
+      const detail = complete ? 'Complete' : `Outstanding: ${r.missing.join(', ')}`
+      const detailLines = doc.splitTextToSize(pdfSafe(detail), CONTENT_W - 182) as string[]
+      return {
+        name: r.name,
+        detailLines,
+        complete,
+        count: `${r.done}/${r.total}`,
+        rowH: Math.max(detailLines.length, 1) * LINE_H + 7,
+      }
+    })
+  }
+
+  function groupHeader(title: string, count: number, continued: boolean) {
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(10)
     doc.setTextColor(...BLACK)
-    doc.text(pdfSafe(`${g.title.toUpperCase()}  (${groupRows})`), MARGIN, y, { charSpace: 0.6 })
+    doc.text(
+      pdfSafe(`${title.toUpperCase()}${continued ? '  — CONTINUED' : `  (${count})`}`),
+      MARGIN,
+      y,
+      { charSpace: 0.6 },
+    )
     y += 6
     doc.setDrawColor(...BLACK)
     doc.setLineWidth(0.8)
     doc.line(MARGIN, y, W - MARGIN, y)
     y += 14
+  }
 
-    for (const lvl of g.levels) {
-      if (lvl.rows.length === 0) continue
-      needRoom(26)
+  for (const g of input.groups) {
+    const groupRows = g.levels.reduce((n, l) => n + l.rows.length, 0)
+    if (groupRows === 0) continue
+
+    const blocks = g.levels
+      .filter((l) => l.rows.length > 0)
+      .map((l) => ({ label: l.label, rows: measure(l.rows) }))
+
+    /* Never orphan a group header: it needs its first level block (or
+       at least a few of its rows) beneath it. */
+    const firstBlockH = 13 + blocks[0].rows.slice(0, 2).reduce((n, r) => n + r.rowH, 0)
+    needRoom(26 + firstBlockH)
+    groupHeader(g.title, groupRows, false)
+
+    for (const block of blocks) {
+      const blockH = 13 + block.rows.reduce((n, r) => n + r.rowH, 0)
+      /* Keep the whole level list on one page when it can fit on one;
+         a list taller than a page flows (and re-labels after break). */
+      if (y + blockH > LIMIT && blockH < LIMIT - PAGE_TOP) {
+        pageFooter()
+        doc.addPage()
+        page += 1
+        pageHeader()
+        groupHeader(g.title, groupRows, true)
+      }
+
       doc.setFont('helvetica', 'bold')
       doc.setFontSize(7.5)
       doc.setTextColor(...INK_SOFT)
-      doc.text(pdfSafe(lvl.label.toUpperCase()), MARGIN, y, { charSpace: 0.8 })
+      doc.text(pdfSafe(block.label.toUpperCase()), MARGIN, y, { charSpace: 0.8 })
       y += 11
 
-      for (const r of lvl.rows) {
-        const complete = r.done === r.total
-        const detail = complete
-          ? `COMPLETE — ${r.done} of ${r.total}`
-          : `owes: ${r.missing.join(', ')}`
-        const detailLines = doc.splitTextToSize(pdfSafe(detail), CONTENT_W - 170) as string[]
-        const rowH = Math.max(detailLines.length, 1) * 9.5 + 6
-        needRoom(rowH + 4)
+      block.rows.forEach((r, i) => {
+        if (y + r.rowH > LIMIT) {
+          pageFooter()
+          doc.addPage()
+          page += 1
+          pageHeader()
+          groupHeader(g.title, groupRows, true)
+          doc.setFont('helvetica', 'bold')
+          doc.setFontSize(7.5)
+          doc.setTextColor(...INK_SOFT)
+          doc.text(pdfSafe(`${block.label.toUpperCase()} — CONTINUED`), MARGIN, y, { charSpace: 0.8 })
+          y += 11
+        }
+        const top = y - 8
+        if (i % 2 === 0) {
+          doc.setFillColor(243, 241, 235)
+          doc.rect(MARGIN - 4, top, CONTENT_W + 8, r.rowH, 'F')
+        }
         doc.setFont('helvetica', 'bold')
         doc.setFontSize(8.5)
         doc.setTextColor(...INK)
-        doc.text(pdfSafe(r.name), MARGIN, y, { maxWidth: 150 })
-        doc.setFont('helvetica', complete ? 'normal' : 'bold')
-        doc.setTextColor(...(complete ? INK_SOFT : INK))
-        doc.text(detailLines, MARGIN + 162, y)
+        doc.text(pdfSafe(r.name), MARGIN + 2, y, { maxWidth: 152 })
+        doc.setFont('helvetica', r.complete ? 'normal' : 'bold')
+        doc.setTextColor(...(r.complete ? INK_SOFT : INK))
+        doc.text(r.detailLines, MARGIN + 164, y)
         doc.setFont('helvetica', 'normal')
         doc.setTextColor(...INK_SOFT)
-        doc.text(`${r.done}/${r.total}`, W - MARGIN, y, { align: 'right' })
-        y += Math.max(detailLines.length, 1) * 9.5 + 2
-        doc.setDrawColor(...LINE)
-        doc.setLineWidth(0.3)
-        doc.line(MARGIN, y, W - MARGIN, y)
-        y += 8
-      }
-      y += 4
+        doc.text(r.count, W - MARGIN - 2, y, { align: 'right' })
+        y += r.rowH
+      })
+      y += 8
     }
-    y += 8
+    y += 6
   }
 
   if (input.groups.every((g) => g.levels.every((l) => l.rows.length === 0))) {
