@@ -82,6 +82,15 @@ export function shiftMonth(month: string, by: number): string {
   return monthKey(new Date(y, m - 1 + by, 1))
 }
 
+/* Session titles carry a "Lecture -" prefix and a trailing date for the
+ * admin lists; the report has a date column, so neither belongs here. */
+function cleanTitle(title: string): string {
+  return title
+    .replace(/^lecture\s*[-–:]\s*/i, '')
+    .replace(/\s*[-–]\s*\d{4}-\d{2}-\d{2}\s*$/, '')
+    .trim()
+}
+
 function summarize(rows: ReportRow[]): ReportSummary {
   /* Canceled sessions are listed for the record but never counted. */
   const held = rows.filter((r) => !r.canceled)
@@ -183,7 +192,7 @@ export function useTrainingReports() {
       return {
         key: `s-${s.session_id}`,
         on: s.class_date,
-        title: s.title || s.lecture_title || s.card_course_name || 'Training session',
+        title: cleanTitle(s.title || s.lecture_title || s.card_course_name || 'Training session'),
         inPerson,
         virtual,
         total: inPerson === null && virtual === null ? null : (inPerson ?? 0) + (virtual ?? 0),
