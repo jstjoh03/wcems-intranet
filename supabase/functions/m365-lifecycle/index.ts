@@ -469,6 +469,23 @@ async function setFields(ctx: Ctx, itemId: string, fields: Record<string, unknow
   await g(ctx.siteTok, 'PATCH', `https://graph.microsoft.com/v1.0/sites/${ctx.site.id}/lists/${ctx.listId}/items/${itemId}/fields`, fields)
 }
 
+/* Heartbeat for the Admin Console health strip: one automation_status
+   row per function, upserted after every applied sync run (service
+   role writes, admins read). Best-effort — a status write never fails
+   the run, and a row that stops refreshing is the stall alarm. */
+async function heartbeat(ok: boolean, detail: string, meta: Record<string, unknown> = {}) {
+  try {
+    const u = env.get('SUPABASE_URL')
+    const k = env.get('SUPABASE_SERVICE_ROLE_KEY')
+    if (!u || !k) return
+    await fetch(`${u}/rest/v1/automation_status?on_conflict=key`, {
+      method: 'POST',
+      headers: { apikey: k, Authorization: `Bearer ${k}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
+      body: JSON.stringify([{ key: 'm365-lifecycle', ok, detail, meta, last_run_at: new Date().toISOString() }]),
+    })
+  } catch (_) { /* best-effort */ }
+}
+
 // @ts-expect-error Deno global
 Deno.serve(async (req: Request) => {
   const url = new URL(req.url)
@@ -790,6 +807,9 @@ Deno.serve(async (req: Request) => {
 
     const pendingSeparations = rows.filter((r) => r.status === 'Separated' && !r.state.startsWith('disabled') && !r.state.startsWith('separation'))
     const pendingCreates = rows.filter((r) => r.provision === 'Yes' && r.status !== 'Separated' && !r.state.startsWith('created') && !r.state.startsWith('exists'))
+    /* Mailbox-preserving holds (offboarding: M365State = 'separation
+       hold - …') — surfaced on the console so one is never forgotten. */
+    const separationHolds = rows.filter((r) => r.state.startsWith('separation hold')).length
 
     const report: any = {
       ok: true, applied: apply,
@@ -806,6 +826,7 @@ Deno.serve(async (req: Request) => {
           `<p><b>${pendingSeparations.length} people</b> are marked Separated and unprocessed — more than the safety limit of ${MAX_SEPARATIONS_PER_RUN} in one pass. No accounts were touched.</p><p>If this is intentional, process them a few at a time (or ask Claude to raise the guard). If not, check HR's Master Roster for accidental deletions.</p>`)
         report.actions.push('alert email sent')
       }
+      if (apply) await heartbeat(false, report.halted, { separationHolds })
       return new Response(JSON.stringify(report, null, 2), { headers: { 'Content-Type': 'application/json' } })
     }
 
@@ -892,8 +913,19 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    if (apply) {
+      await heartbeat(
+        true,
+        [
+          report.actions.length ? `${report.actions.length} action${report.actions.length === 1 ? '' : 's'} this run` : 'nothing pending',
+          separationHolds ? `${separationHolds} separation hold${separationHolds === 1 ? '' : 's'} active` : null,
+        ].filter(Boolean).join(' · '),
+        { separationHolds },
+      )
+    }
     return new Response(JSON.stringify(report, null, 2), { headers: { 'Content-Type': 'application/json' } })
   } catch (err) {
+    await heartbeat(false, (err as Error).message)
     return new Response(JSON.stringify({ ok: false, error: (err as Error).message }), { status: 500, headers: { 'Content-Type': 'application/json' } })
   }
 })

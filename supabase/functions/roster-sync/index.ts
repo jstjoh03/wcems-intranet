@@ -214,6 +214,23 @@ function emptyPlan(): Plan {
   return { updates: [], inserts: [], deactivates: [], skipped: [], matched: 0 }
 }
 
+/* Heartbeat for the Admin Console health strip: one automation_status
+   row per function, upserted after every applied run (service role
+   writes, admins read). Best-effort — a status write never fails the
+   run, and a row that stops refreshing is the stall alarm. */
+async function heartbeat(ok: boolean, detail: string, meta: Record<string, unknown> = {}) {
+  try {
+    const u = env.get('SUPABASE_URL')
+    const k = env.get('SUPABASE_SERVICE_ROLE_KEY')
+    if (!u || !k) return
+    await fetch(`${u}/rest/v1/automation_status?on_conflict=key`, {
+      method: 'POST',
+      headers: { apikey: k, Authorization: `Bearer ${k}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
+      body: JSON.stringify([{ key: 'roster-sync', ok, detail, meta, last_run_at: new Date().toISOString() }]),
+    })
+  } catch (_) { /* best-effort */ }
+}
+
 // @ts-expect-error Deno global
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
@@ -450,11 +467,19 @@ Deno.serve(async (req: Request) => {
       uniforms = plan
     }
 
+    if (apply) {
+      await heartbeat(
+        true,
+        `${people.length} on the List · ${intranet.updates.length} updated · ${intranet.inserts.length} created · ${intranet.deactivates.length} deactivated`,
+      )
+    }
+
     return new Response(
       JSON.stringify({ ok: true, applied: apply, listCount: people.length, intranet, pipeline, uniforms }, null, 2),
       { status: 200, headers: { 'Content-Type': 'application/json' } },
     )
   } catch (err) {
+    await heartbeat(false, (err as Error).message)
     return new Response(JSON.stringify({ ok: false, error: (err as Error).message }), {
       status: 500,
       headers: { 'Content-Type': 'application/json' },

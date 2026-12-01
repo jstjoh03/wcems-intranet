@@ -100,6 +100,23 @@ interface ExcelRow {
   fuel: string | null; dob: string | null
 }
 
+/* Heartbeat for the Admin Console health strip: one automation_status
+   row per function, upserted after every applied run (service role
+   writes, admins read). Best-effort — a status write never fails the
+   run, and a row that stops refreshing is the stall alarm. */
+async function heartbeat(ok: boolean, detail: string, meta: Record<string, unknown> = {}) {
+  try {
+    const u = env.get('SUPABASE_URL')
+    const k = env.get('SUPABASE_SERVICE_ROLE_KEY')
+    if (!u || !k) return
+    await fetch(`${u}/rest/v1/automation_status?on_conflict=key`, {
+      method: 'POST',
+      headers: { apikey: k, Authorization: `Bearer ${k}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
+      body: JSON.stringify([{ key: 'excel-to-list', ok, detail, meta, last_run_at: new Date().toISOString() }]),
+    })
+  } catch (_) { /* best-effort */ }
+}
+
 // @ts-expect-error Deno global
 Deno.serve(async (req: Request) => {
   const secret = env.get('ROSTER_SYNC_SECRET')
@@ -303,6 +320,15 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    if (apply) {
+      await heartbeat(
+        !separationHalt,
+        separationHalt
+          ? `HALTED — ${autoSeparate.length} pending separations exceeds the guard of 3`
+          : `${excel.length} on the Active sheet · ${updates.length} updated · ${toCreate.length} created · ${autoSeparate.length} auto-separated${held.length ? ` · ${held.length} held` : ''}`,
+      )
+    }
+
     return new Response(JSON.stringify({
       ok: true, applied: apply, sourceWorkbook: item.name,
       excelPeople: excel.length, listPeople: listRows.length,
@@ -314,6 +340,7 @@ Deno.serve(async (req: Request) => {
     }, null, 2), { status: 200, headers: { 'Content-Type': 'application/json' } })
   } catch (err) {
     await alertFailure((err as Error).message)
+    await heartbeat(false, (err as Error).message)
     return new Response(JSON.stringify({ ok: false, error: (err as Error).message }), { status: 500, headers: { 'Content-Type': 'application/json' } })
   }
 })

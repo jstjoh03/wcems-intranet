@@ -33,6 +33,39 @@ function openFirst() {
   else if (m.to) router.push(m.to)
 }
 
+/* ── Automation heartbeats (automation_status, written by the edge
+      functions each cron run). A row that stops refreshing means the
+      pg_cron job stalled — that's the warning state. ───────────────── */
+interface AutoStatus {
+  key: string
+  ok: boolean
+  detail: string | null
+  lastRunAt: string
+}
+const AUTOMATIONS: Array<{ key: string; label: string }> = [
+  { key: 'excel-to-list', label: 'Roster workbook → List' },
+  { key: 'm365-lifecycle', label: 'M365 lifecycle' },
+  { key: 'roster-sync', label: 'List → app accounts' },
+]
+/* All three run every ~5 minutes; quiet for 20+ means stalled. */
+const STALE_MS = 20 * 60_000
+const autoRows = ref<Map<string, AutoStatus> | null>(null)
+
+function autoState(s: AutoStatus | undefined): 'ok' | 'warn' | 'bad' | 'none' {
+  if (!s) return 'none'
+  if (!s.ok) return 'bad'
+  if (Date.now() - new Date(s.lastRunAt).getTime() > STALE_MS) return 'warn'
+  return 'ok'
+}
+function agoLabel(iso: string): string {
+  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000))
+  if (mins < 1) return 'just now'
+  if (mins < 60) return `${mins} min ago`
+  const h = Math.round(mins / 60)
+  if (h < 48) return `${h} h ago`
+  return `${Math.round(h / 24)} d ago`
+}
+
 /* ── Live tiles — best-effort, hidden when a query has no answer ───── */
 const activeEmployees = ref<number | null>(null)
 const qotwQueued = ref<number | null>(null)
@@ -43,7 +76,24 @@ onMounted(async () => {
     activeEmployees.value = 6
     qotwQueued.value = 2
     lastImport.value = { mode: 'paycom', at: new Date().toISOString() }
+    autoRows.value = new Map([
+      ['excel-to-list', { key: 'excel-to-list', ok: true, detail: '74 on the Active sheet · 2 updated · 0 created · 0 auto-separated', lastRunAt: new Date(Date.now() - 4 * 60_000).toISOString() }],
+      ['m365-lifecycle', { key: 'm365-lifecycle', ok: true, detail: 'nothing pending · 1 separation hold active', lastRunAt: new Date(Date.now() - 3 * 60_000).toISOString() }],
+      ['roster-sync', { key: 'roster-sync', ok: true, detail: '74 on the List · 0 updated · 0 created · 0 deactivated', lastRunAt: new Date(Date.now() - 42 * 60_000).toISOString() }],
+    ])
     return
+  }
+  try {
+    const { data, error } = await supabase.from('automation_status').select('*')
+    if (!error && data) {
+      autoRows.value = new Map(
+        (data as Array<{ key: string; ok: boolean; detail: string | null; last_run_at: string }>).map(
+          (r) => [r.key, { key: r.key, ok: r.ok, detail: r.detail, lastRunAt: r.last_run_at }],
+        ),
+      )
+    }
+  } catch {
+    /* strip stays hidden until the table exists / functions report */
   }
   try {
     const { count } = await supabase
@@ -134,6 +184,22 @@ onMounted(() => {
         </template>
       </div>
       <div v-else-if="q.trim()" class="ah__noresult">Nothing matches “{{ q }}”.</div>
+    </div>
+
+    <!-- Automation health: heartbeats the edge functions write each run -->
+    <div v-if="autoRows && autoRows.size" class="ah__auto">
+      <div v-for="a in AUTOMATIONS" :key="a.key" class="ah__auto-tile" :title="autoRows.get(a.key)?.detail ?? undefined">
+        <span class="ah__tile-label">{{ a.label }}</span>
+        <span class="ah__auto-line">
+          <span class="ah__auto-dot" :class="`ah__auto-dot--${autoState(autoRows.get(a.key))}`" aria-hidden="true"></span>
+          <template v-if="autoRows.get(a.key)">
+            <strong>{{ autoState(autoRows.get(a.key)) === 'bad' ? 'Failing' : autoState(autoRows.get(a.key)) === 'warn' ? 'Stalled?' : 'Healthy' }}</strong>
+            <span class="ah__auto-ago">{{ agoLabel(autoRows.get(a.key)!.lastRunAt) }}</span>
+          </template>
+          <template v-else><strong>No report yet</strong></template>
+        </span>
+        <span v-if="autoRows.get(a.key)?.detail" class="ah__auto-detail">{{ autoRows.get(a.key)!.detail }}</span>
+      </div>
     </div>
 
     <!-- Live tiles -->
@@ -273,6 +339,54 @@ onMounted(() => {
   font-size: 12px;
   color: var(--color-muted);
   padding: 2px 4px;
+}
+.ah__auto {
+  margin-top: 18px;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+  background: var(--color-line);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 1px;
+  max-width: 820px;
+}
+.ah__auto-tile {
+  background: var(--color-surface);
+  padding: 11px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.ah__auto-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--color-ink);
+}
+.ah__auto-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.ah__auto-dot--ok { background: var(--color-success-500); }
+.ah__auto-dot--warn { background: oklch(0.68 0.14 75); }
+.ah__auto-dot--bad { background: var(--color-danger-500); }
+.ah__auto-dot--none { background: var(--color-muted-soft); }
+.ah__auto-ago {
+  font-size: 11px;
+  color: var(--color-muted);
+}
+.ah__auto-detail {
+  font-size: 11px;
+  color: var(--color-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ah__tiles {
   margin-top: 18px;
