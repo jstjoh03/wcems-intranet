@@ -31,6 +31,7 @@ import {
 } from 'lucide-vue-next'
 import { generateCeCertificate, makeCeCertNumber } from '@/training/lib/ceCertificate'
 import { archiveFile } from '@/training/lib/archive'
+import { freshToken } from '@/lib/freshToken'
 import JSZip from 'jszip'
 
 const route = useRoute()
@@ -1035,6 +1036,8 @@ type AwardOutcome =
   | 'notEngaged'
   | 'failure'
 const awardSummary = ref<AwardSummary | null>(null)
+/** Post-award delivery tally line (clinical-file copies + clinical@ emails). */
+const deliveryNote = ref<string | null>(null)
 const lastAwardMsg = ref<{ t: string; k: 'ok' | 'err' | 'info' } | null>(null)
 
 interface AwardContext {
@@ -1055,6 +1058,8 @@ interface AwardContext {
   lectureDate: Date
   yearForNumber: number
   sessionId: string
+  /** Post-award delivery tallies (clinical-file copy + clinical@ email). */
+  delivery: { filed: number; emailed: number; issues: string[] }
 }
 
 async function buildAwardContext(session: CourseSession): Promise<AwardContext> {
@@ -1115,6 +1120,7 @@ async function buildAwardContext(session: CourseSession): Promise<AwardContext> 
     lectureDate,
     yearForNumber: lectureDate.getFullYear(),
     sessionId: session.sessionId,
+    delivery: { filed: 0, emailed: 0, issues: [] },
   }
 }
 
@@ -1176,6 +1182,38 @@ async function awardOne(a: Attendee, ctx: AwardContext): Promise<AwardOutcome> {
       certNumber,
       path: archived.path,
     })
+
+    /* Deliver (2026-12-01): file a copy into the employee's clinical
+       file and email the PDF from clinical@ — server-side, because
+       instructors aren't clinical editors. Best-effort: a delivery
+       failure never voids the recorded award. */
+    try {
+      const pdfBase64 = (pdf.output('datauristring') as string).split(',')[1]
+      const token = await freshToken()
+      const base = import.meta.env.VITE_SUPABASE_URL as string
+      const res = await fetch(`${base}/functions/v1/ce-cert-deliver`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentEmail: a.studentEmail,
+          studentName: a.studentName,
+          sessionTitle: ctx.lectureTitle,
+          certNumber,
+          ceHours: hoursForCert,
+          pdfBase64,
+        }),
+      })
+      const d = await res.json()
+      if (d?.filed) ctx.delivery.filed++
+      if (d?.emailed) ctx.delivery.emailed++
+      for (const w of (d?.warnings ?? []) as string[]) {
+        ctx.delivery.issues.push(`${a.studentName}: ${w}`)
+      }
+      if (!d?.ok) ctx.delivery.issues.push(`${a.studentName}: ${d?.error ?? `deliver failed (${res.status})`}`)
+    } catch (err) {
+      ctx.delivery.issues.push(`${a.studentName}: deliver failed — ${(err as Error).message}`)
+      console.error('[ceDeliver] failed for', a.studentEmail, err)
+    }
     return 'issued'
   } catch (err) {
     console.error('[awardCe] failed for', a.studentEmail, err)
@@ -1218,8 +1256,12 @@ async function awardAttendee(a: Attendee) {
   try {
     const ctx = await buildAwardContext(s.value)
     const outcome = await awardOne(a, ctx)
+    const deliverTxt =
+      outcome === 'issued'
+        ? ` ${ctx.delivery.filed ? 'Filed to their clinical file' : 'NOT filed to clinical file'} · ${ctx.delivery.emailed ? 'emailed from clinical@.' : 'NOT emailed (see console).'}`
+        : ''
     lastAwardMsg.value = {
-      t: `${a.studentName}: ${SKIP_REASONS[outcome]}`,
+      t: `${a.studentName}: ${SKIP_REASONS[outcome]}${deliverTxt}`,
       k:
         outcome === 'issued'
           ? 'ok'
@@ -1371,9 +1413,10 @@ async function awardCeCredits() {
         '"Qualifying" means: Checked-In or Approved AND has submitted an ' +
         'evaluation' +
         (hasQuiz ? ' AND passed the quiz' : '') +
-        '. Each certificate is generated, archived, and the attendee ' +
-        'row is flagged. Attendees who already have a cert on file ' +
-        'are skipped.',
+        '. Each certificate is generated, archived, filed to the ' +
+        "employee's clinical file, and emailed to them from " +
+        'clinical@wallercountyems.com. Attendees who already have a ' +
+        'cert on file are skipped.',
     )
   ) {
     return
@@ -1381,6 +1424,7 @@ async function awardCeCredits() {
 
   awarding.value = true
   awardSummary.value = null
+  deliveryNote.value = null
   const summary: AwardSummary = {
     issued: 0,
     skipped: 0,
@@ -1399,6 +1443,12 @@ async function awardCeCredits() {
       tallyAward(await awardOne(a, ctx), summary)
     }
     awardSummary.value = summary
+    if (summary.issued > 0) {
+      deliveryNote.value =
+        `${ctx.delivery.filed} filed to clinical files · ${ctx.delivery.emailed} emailed from clinical@` +
+        (ctx.delivery.issues.length ? ` · ${ctx.delivery.issues.length} delivery issue${ctx.delivery.issues.length === 1 ? '' : 's'}` : '')
+      if (ctx.delivery.issues.length) console.warn('[ceDeliver] issues:', ctx.delivery.issues)
+    }
     await load(session.sessionId) // refresh attendance to show the new flags
   } finally {
     awarding.value = false
@@ -2753,6 +2803,7 @@ function fmtSubmittedAt(ts: string) {
               <span class="ce-stat__l">Failed (see console)</span>
             </div>
           </div>
+          <p v-if="deliveryNote" class="ce-summary__deliver">{{ deliveryNote }}</p>
         </div>
 
         <div v-if="regenSummary" class="ce-summary">
@@ -4618,6 +4669,11 @@ select:focus {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--color-muted);
+}
+.ce-summary__deliver {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--color-ink-soft);
 }
 .ce-summary__head svg {
   color: var(--color-brand-600);
