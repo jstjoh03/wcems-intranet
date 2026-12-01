@@ -28,6 +28,9 @@ export interface ReportRow {
   total: number | null
   notes: string
   source: 'auto' | 'manual'
+  /** Session was canceled — shown on the report (the board should see
+   *  what was offered but didn't run) but excluded from the summary. */
+  canceled?: boolean
   sessionId?: string
   entryId?: string
 }
@@ -80,11 +83,13 @@ export function shiftMonth(month: string, by: number): string {
 }
 
 function summarize(rows: ReportRow[]): ReportSummary {
+  /* Canceled sessions are listed for the record but never counted. */
+  const held = rows.filter((r) => !r.canceled)
   return {
-    trainings: rows.length,
-    inPerson: rows.reduce((n, r) => n + (r.inPerson ?? 0), 0),
-    virtual: rows.reduce((n, r) => n + (r.virtual ?? 0), 0),
-    total: rows.reduce((n, r) => n + (r.total ?? 0), 0),
+    trainings: held.length,
+    inPerson: held.reduce((n, r) => n + (r.inPerson ?? 0), 0),
+    virtual: held.reduce((n, r) => n + (r.virtual ?? 0), 0),
+    total: held.reduce((n, r) => n + (r.total ?? 0), 0),
   }
 }
 
@@ -96,6 +101,7 @@ const DEV_ROWS: ReportRow[] = [
   { key: 'd2', on: '2026-11-14', title: 'Cardiology & 12-Lead Recognition', inPerson: 5, virtual: 13, total: 18, notes: 'Virtual via Teams', source: 'auto', sessionId: 'SES-DEV2' },
   { key: 'd3', on: '2026-11-18', title: 'Needle Cricothyrotomy Lab', inPerson: 28, virtual: null, total: 28, notes: 'Two labs combined; one roster', source: 'auto', sessionId: 'SES-DEV3' },
   { key: 'd4', on: '2026-11-20', title: '1-on-1 Training: Documentation', inPerson: 1, virtual: null, total: 1, notes: '', source: 'manual', entryId: 'dev-e1' },
+  { key: 'd5', on: '2026-11-12', title: 'ACLS Renewal', inPerson: null, virtual: null, total: null, notes: 'Canceled — no registrations', source: 'auto', canceled: true, sessionId: 'SES-DEV5' },
 ]
 
 export function useTrainingReports() {
@@ -111,12 +117,14 @@ export function useTrainingReports() {
     if (auth.usingDevStub) return month === currentMonth ? [...DEV_ROWS] : []
 
     const [sess, ents] = await Promise.all([
+      /* Canceled sessions stay IN the report (tagged, zero-counted) so
+         the record shows what was offered but didn't run — e.g. a class
+         canceled for no registrations (Justin, 2026-12-01). */
       supabase
         .from('course_sessions')
         .select('session_id, title, lecture_title, card_course_name, class_date, status')
         .gte('class_date', month)
         .lt('class_date', nextMonth(month))
-        .neq('status', 'Canceled')
         .order('class_date'),
       supabase
         .from('training_monthly_report_entries')
@@ -133,6 +141,7 @@ export function useTrainingReports() {
       lecture_title: string | null
       card_course_name: string | null
       class_date: string
+      status: string | null
     }[]
 
     /* One attendance pull for the month's sessions, counted client-side
@@ -166,10 +175,11 @@ export function useTrainingReports() {
     const overrides = new Map(entries.filter((e) => e.session_id).map((e) => [e.session_id as string, e]))
 
     const rows: ReportRow[] = sessions.map((s) => {
+      const canceled = s.status === 'Canceled'
       const c = counts.get(s.session_id) ?? { inPerson: 0, virtual: 0 }
       const ov = overrides.get(s.session_id)
-      const inPerson = ov && ov.in_person !== null ? ov.in_person : c.inPerson || null
-      const virtual = ov && ov.virtual !== null ? ov.virtual : c.virtual || null
+      const inPerson = canceled ? null : ov && ov.in_person !== null ? ov.in_person : c.inPerson || null
+      const virtual = canceled ? null : ov && ov.virtual !== null ? ov.virtual : c.virtual || null
       return {
         key: `s-${s.session_id}`,
         on: s.class_date,
@@ -177,8 +187,11 @@ export function useTrainingReports() {
         inPerson,
         virtual,
         total: inPerson === null && virtual === null ? null : (inPerson ?? 0) + (virtual ?? 0),
-        notes: ov?.notes ?? '',
+        /* A canceled session announces itself; the override note (e.g.
+           "no registrations") follows it. */
+        notes: [canceled ? 'Canceled' : null, ov?.notes || null].filter(Boolean).join(' — '),
         source: 'auto',
+        canceled,
         sessionId: s.session_id,
         entryId: ov?.id,
       }

@@ -182,17 +182,19 @@ export async function generateTrainingReportPdf(input: TrainingReportPdfInput): 
     const pageBefore = page
     needRoom(rowH + 4)
     if (page !== pageBefore) tableHead()
+    /* Canceled sessions stay on the record, muted — offered, didn't run. */
+    const muted = !!row.canceled
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(8.5)
-    doc.setTextColor(...INK)
+    doc.setTextColor(...(muted ? INK_SOFT : INK))
     doc.text(fmtDay(row.on), C_DATE, y)
-    doc.setFont('helvetica', 'bold')
+    doc.setFont('helvetica', muted ? 'normal' : 'bold')
     doc.text(titleLines, C_TITLE, y)
     doc.setFont('helvetica', 'normal')
     doc.text(cnt(row.inPerson), C_IP, y, { align: 'right' })
     doc.text(cnt(row.virtual), C_V, y, { align: 'right' })
-    doc.setFont('helvetica', 'bold')
-    doc.text(row.total === null ? 'None' : String(row.total), C_TOT, y, { align: 'right' })
+    doc.setFont('helvetica', muted ? 'normal' : 'bold')
+    doc.text(row.total === null ? (muted ? '—' : 'None') : String(row.total), C_TOT, y, { align: 'right' })
     if (noteLines.length) {
       doc.setFont('helvetica', 'normal')
       doc.setTextColor(...INK_SOFT)
