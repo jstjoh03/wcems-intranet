@@ -36,11 +36,14 @@ function reveal(id: string, field: 'er' | 'ems_room') {
 // ── Filters / sort ───────────────────────────────────────────────────
 type TraumaFilter = 'All' | 'I' | 'II' | 'III' | 'IV'
 const traumaFilter = ref<TraumaFilter>('All')
-const filterStrokeC = ref(false)
-const filterStrokeP = ref(false)
-const filterPCI = ref(false)
-const filterPed = ref(false)
-const filterMaternal = ref(false)
+/* Capability filter is single-select like the trauma row: tapping a chip
+   switches to it, tapping it again clears it. Crews use this one-handed in
+   the field — stacking filters mostly produced empty lists. */
+type CapFilter = 'strokeC' | 'strokeP' | 'pci' | 'ped' | 'maternal' | null
+const capFilter = ref<CapFilter>(null)
+function toggleCap(c: Exclude<CapFilter, null>) {
+  capFilter.value = capFilter.value === c ? null : c
+}
 const search = ref('')
 
 type SortKey = 'trauma' | 'name' | 'stroke' | 'pci'
@@ -74,11 +77,11 @@ const filtered = computed(() => {
       return h.trauma === traumaFilter.value
     })
   }
-  if (filterStrokeC.value) list = list.filter((h) => h.stroke === 'Comprehensive')
-  if (filterStrokeP.value) list = list.filter((h) => h.stroke === 'Primary')
-  if (filterPCI.value) list = list.filter((h) => h.pciCapable)
-  if (filterPed.value) list = list.filter((h) => h.isPediatric)
-  if (filterMaternal.value) list = list.filter((h) => !!h.maternalLevel)
+  if (capFilter.value === 'strokeC') list = list.filter((h) => h.stroke === 'Comprehensive')
+  else if (capFilter.value === 'strokeP') list = list.filter((h) => h.stroke === 'Primary')
+  else if (capFilter.value === 'pci') list = list.filter((h) => h.pciCapable)
+  else if (capFilter.value === 'ped') list = list.filter((h) => h.isPediatric)
+  else if (capFilter.value === 'maternal') list = list.filter((h) => !!h.maternalLevel)
 
   if (sortBy.value === 'name') {
     list.sort((a, b) => a.name.localeCompare(b.name))
@@ -240,21 +243,24 @@ const traumaShort = (t: TraumaLevel) => {
         </button>
       </div>
 
-      <div class="hosp-view__chip-row">
-        <button type="button" class="hosp-chip" :class="{ 'hosp-chip--on': filterStrokeC }" @click="filterStrokeC = !filterStrokeC">
-          Stroke: Comprehensive
-        </button>
-        <button type="button" class="hosp-chip" :class="{ 'hosp-chip--on': filterStrokeP }" @click="filterStrokeP = !filterStrokeP">
-          Stroke: Primary
-        </button>
-        <button type="button" class="hosp-chip" :class="{ 'hosp-chip--on': filterPCI }" @click="filterPCI = !filterPCI">
-          PCI Capable
-        </button>
-        <button type="button" class="hosp-chip" :class="{ 'hosp-chip--on': filterPed }" @click="filterPed = !filterPed">
-          Pediatric
-        </button>
-        <button type="button" class="hosp-chip" :class="{ 'hosp-chip--on': filterMaternal }" @click="filterMaternal = !filterMaternal">
-          Maternal
+      <div class="hosp-view__chip-row" role="radiogroup" aria-label="Capability">
+        <button
+          v-for="c in ([
+            { key: 'strokeC', label: 'Stroke: Comprehensive' },
+            { key: 'strokeP', label: 'Stroke: Primary' },
+            { key: 'pci', label: 'PCI Capable' },
+            { key: 'ped', label: 'Pediatric' },
+            { key: 'maternal', label: 'Maternal' },
+          ] as const)"
+          :key="c.key"
+          type="button"
+          role="radio"
+          :aria-checked="capFilter === c.key"
+          class="hosp-chip"
+          :class="{ 'hosp-chip--on': capFilter === c.key }"
+          @click="toggleCap(c.key)"
+        >
+          {{ c.label }}
         </button>
       </div>
 
