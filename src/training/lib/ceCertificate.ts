@@ -319,10 +319,10 @@ export async function generateCeCertificate(
     doc.text(s.name, cx, sigBottomY + 26, { align: 'center' })
   })
 
-  /* Footer — just the date flourish + per-student cert #. The DSHS
-   *  program chip moved up under the content area. */
-  const dateY = H - 50
-  const certY = H - 32
+  /* Footer — the date flourish alone owns the center; the cert number
+   *  moves to the bottom-right corner so the two stop competing
+   *  (Justin, 2026-12-01). */
+  const dateY = H - 44
 
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(10)
@@ -347,14 +347,12 @@ export async function generateCeCertificate(
   )
   doc.text(dateText, W / 2, dateY, { align: 'center' })
 
-  /* Per-student certificate number — sits centered under the date
-   *  rather than tiny in the corner so it's readable on a printed copy. */
+  /* Per-student certificate number — quiet, right-aligned on the same
+   *  footer baseline as the date, clear of the corner marks. */
   doc.setFont('helvetica', 'normal')
-  doc.setFontSize(9)
+  doc.setFontSize(8.5)
   doc.setTextColor(...MUTED)
-  doc.text(`Certificate #: ${input.certNumber}`, W / 2, certY, {
-    align: 'center',
-  })
+  doc.text(`Certificate #: ${input.certNumber}`, W - 46, dateY, { align: 'right' })
 
   return doc
 }
