@@ -165,47 +165,41 @@ export async function generateCeCertificate(
     doc.rect(bandX + (bandW * i) / steps, headerY + headerH - 1.4, bandW / steps + 0.8, 1.4, 'F')
   }
 
-  doc.setFont('helvetica', 'normal')
-  doc.setFontSize(12.5)
-  doc.setTextColor(...GOLD_SOFT)
-  doc.text('WALLER COUNTY EMERGENCY MEDICAL SERVICES', W / 2, headerY + 27, {
-    align: 'center',
-    charSpace: 2.6,
-  })
-  doc.setFontSize(8.5)
-  doc.setTextColor(168, 178, 200)
-  doc.text('TRAINING AND EDUCATION', W / 2, headerY + 44, {
-    align: 'center',
-    charSpace: 1.8,
-  })
+  /* Hero layout, mirrored from the dashboard (Justin, 2026-12-01): the
+   *  patch sits INSIDE the band at the left, with the left-aligned
+   *  wordmark beside it — like the home page's hero with the art
+   *  swapped to the left. */
+  const patchSize = 74
+  const patchX = bandX + 22
+  const textX = patchX + patchSize + 20
 
-  /* Patch — enlarged and integrated with the band: it straddles the
-   *  band's bottom edge (the profile-card overlap move) instead of
-   *  floating small beneath it. Drawn after the shimmer so it sits on
-   *  top. */
   const logoUrl =
     input.logoUrl ??
     (typeof window !== 'undefined' ? `${window.location.origin}/wcems-patch.png` : null)
   if (logoUrl) {
     const logoB64 = await loadImageAsBase64(logoUrl)
     if (logoB64) {
-      const lSize = 88
-      doc.addImage(
-        logoB64,
-        'PNG',
-        W / 2 - lSize / 2,
-        headerY + headerH - lSize / 2,
-        lSize,
-        lSize,
-      )
+      doc.addImage(logoB64, 'PNG', patchX, headerY + (headerH - patchSize) / 2, patchSize, patchSize)
     }
   }
+
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(12.5)
+  doc.setTextColor(...GOLD_SOFT)
+  doc.text('WALLER COUNTY EMERGENCY MEDICAL SERVICES', textX, headerY + 45, {
+    charSpace: 2.2,
+  })
+  doc.setFontSize(8.5)
+  doc.setTextColor(168, 178, 200)
+  doc.text('TRAINING AND EDUCATION', textX, headerY + 62, {
+    charSpace: 1.8,
+  })
 
   /* Title — the serif display face (the portal's Instrument Serif
    *  language; Times is jsPDF's built-in serif). No "Presented by"
    *  line (Justin, 2026-12-01) — the instructor stays on the session
    *  record and the signatures carry the authority. */
-  const titleY = 230
+  const titleY = 212
   doc.setFont('times', 'normal')
   doc.setFontSize(38)
   doc.setTextColor(...NAVY)
