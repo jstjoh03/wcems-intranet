@@ -170,7 +170,6 @@ export async function generateCeCertificate(
    *  swapped to the left. */
   const patchSize = 74
   const patchX = bandX + 22
-  const textX = patchX + patchSize + 20
 
   const logoUrl =
     input.logoUrl ??
@@ -182,15 +181,20 @@ export async function generateCeCertificate(
     }
   }
 
+  /* Wordmark centered on the PAGE axis (same axis as everything below)
+   *  with the patch holding the left — the left-aligned text block
+   *  read off-center against the rest of the certificate. */
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(12.5)
   doc.setTextColor(...GOLD_SOFT)
-  doc.text('WALLER COUNTY EMERGENCY MEDICAL SERVICES', textX, headerY + 45, {
+  doc.text('WALLER COUNTY EMERGENCY MEDICAL SERVICES', W / 2, headerY + 45, {
+    align: 'center',
     charSpace: 2.2,
   })
   doc.setFontSize(8.5)
   doc.setTextColor(168, 178, 200)
-  doc.text('TRAINING AND EDUCATION', textX, headerY + 62, {
+  doc.text('TRAINING AND EDUCATION', W / 2, headerY + 62, {
+    align: 'center',
     charSpace: 1.8,
   })
 
