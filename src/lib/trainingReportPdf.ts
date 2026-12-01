@@ -139,12 +139,17 @@ export async function generateTrainingReportPdf(input: TrainingReportPdfInput): 
   doc.setFontSize(13)
   doc.setTextColor(...NAVY)
   doc.text('MONTHLY TRAINING & EDUCATION REPORT', MARGIN, y, { charSpace: 0.6 })
-  y += 15
-  doc.setFont('helvetica', 'normal')
-  doc.setFontSize(10)
-  doc.setTextColor(...INK_SOFT)
+  y += 22
+  /* The month is what anyone scanning a stack of these looks for —
+   *  big, navy, with the gold tick (Justin, 2026-12-01). */
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(17)
+  doc.setTextColor(...NAVY)
   doc.text(pdfSafe(input.monthLabel), MARGIN, y)
-  y += 24
+  doc.setDrawColor(...GOLD)
+  doc.setLineWidth(1.8)
+  doc.line(MARGIN, y + 7, MARGIN + 34, y + 7)
+  y += 28
 
   /* Column geometry (notes get the leftover). */
   const C_DATE = MARGIN
@@ -156,6 +161,13 @@ export async function generateTrainingReportPdf(input: TrainingReportPdfInput): 
   const NOTES_W = W - MARGIN - C_NOTES
 
   function tableHead() {
+    /* The three number columns are attendance records — say so once,
+     *  spanning them (Justin, 2026-12-01). */
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(6)
+    doc.setTextColor(...GOLD)
+    doc.text('ATTENDANCE', MARGIN + 294, y, { align: 'center', charSpace: 1 })
+    y += 9
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(7)
     doc.setTextColor(...INK_SOFT)
@@ -228,9 +240,9 @@ export async function generateTrainingReportPdf(input: TrainingReportPdfInput): 
   doc.text('MONTH SUMMARY', MARGIN + 14, y + 16, { charSpace: 0.8 })
   const cells: Array<[string, string]> = [
     [String(input.summary.trainings), 'TRAININGS HELD'],
-    [String(input.summary.inPerson), 'IN-PERSON'],
-    [String(input.summary.virtual), 'VIRTUAL'],
-    [String(input.summary.total), 'TOTAL (ALL)'],
+    [String(input.summary.inPerson), 'ATTENDED IN-PERSON'],
+    [String(input.summary.virtual), 'ATTENDED VIRTUAL'],
+    [String(input.summary.total), 'TOTAL ATTENDANCE'],
   ]
   const cellW = (W - MARGIN * 2 - 28) / 4
   cells.forEach(([n, label], i) => {
