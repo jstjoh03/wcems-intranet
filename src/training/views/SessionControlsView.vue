@@ -1124,6 +1124,48 @@ async function buildAwardContext(session: CourseSession): Promise<AwardContext> 
   }
 }
 
+/** Post-award delivery (2026-12-01): file a copy into the employee's
+ *  clinical file and email the PDF from clinical@ via ce-cert-deliver —
+ *  server-side, because instructors aren't clinical editors. Shared by
+ *  the award path and the regenerate-and-deliver path. Best-effort: a
+ *  delivery failure never voids the recorded award; tallies land in
+ *  ctx.delivery. */
+async function deliverCert(
+  a: Attendee,
+  ctx: AwardContext,
+  certNumber: string,
+  hoursForCert: string,
+  pdf: Awaited<ReturnType<typeof generateCeCertificate>>,
+) {
+  try {
+    const pdfBase64 = (pdf.output('datauristring') as string).split(',')[1]
+    const token = await freshToken()
+    const base = import.meta.env.VITE_SUPABASE_URL as string
+    const res = await fetch(`${base}/functions/v1/ce-cert-deliver`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        studentEmail: a.studentEmail,
+        studentName: a.studentName,
+        sessionTitle: ctx.lectureTitle,
+        certNumber,
+        ceHours: hoursForCert,
+        pdfBase64,
+      }),
+    })
+    const d = await res.json()
+    if (d?.filed) ctx.delivery.filed++
+    if (d?.emailed) ctx.delivery.emailed++
+    for (const w of (d?.warnings ?? []) as string[]) {
+      ctx.delivery.issues.push(`${a.studentName}: ${w}`)
+    }
+    if (!d?.ok) ctx.delivery.issues.push(`${a.studentName}: ${d?.error ?? `deliver failed (${res.status})`}`)
+  } catch (err) {
+    ctx.delivery.issues.push(`${a.studentName}: deliver failed — ${(err as Error).message}`)
+    console.error('[ceDeliver] failed for', a.studentEmail, err)
+  }
+}
+
 /** Award a CE certificate to a single attendee. Returns the outcome
  *  used by both the bulk pipeline summary and the per-row toast. */
 async function awardOne(a: Attendee, ctx: AwardContext): Promise<AwardOutcome> {
@@ -1182,38 +1224,7 @@ async function awardOne(a: Attendee, ctx: AwardContext): Promise<AwardOutcome> {
       certNumber,
       path: archived.path,
     })
-
-    /* Deliver (2026-12-01): file a copy into the employee's clinical
-       file and email the PDF from clinical@ — server-side, because
-       instructors aren't clinical editors. Best-effort: a delivery
-       failure never voids the recorded award. */
-    try {
-      const pdfBase64 = (pdf.output('datauristring') as string).split(',')[1]
-      const token = await freshToken()
-      const base = import.meta.env.VITE_SUPABASE_URL as string
-      const res = await fetch(`${base}/functions/v1/ce-cert-deliver`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          studentEmail: a.studentEmail,
-          studentName: a.studentName,
-          sessionTitle: ctx.lectureTitle,
-          certNumber,
-          ceHours: hoursForCert,
-          pdfBase64,
-        }),
-      })
-      const d = await res.json()
-      if (d?.filed) ctx.delivery.filed++
-      if (d?.emailed) ctx.delivery.emailed++
-      for (const w of (d?.warnings ?? []) as string[]) {
-        ctx.delivery.issues.push(`${a.studentName}: ${w}`)
-      }
-      if (!d?.ok) ctx.delivery.issues.push(`${a.studentName}: ${d?.error ?? `deliver failed (${res.status})`}`)
-    } catch (err) {
-      ctx.delivery.issues.push(`${a.studentName}: deliver failed — ${(err as Error).message}`)
-      console.error('[ceDeliver] failed for', a.studentEmail, err)
-    }
+    await deliverCert(a, ctx, certNumber, hoursForCert, pdf)
     return 'issued'
   } catch (err) {
     console.error('[awardCe] failed for', a.studentEmail, err)
@@ -1312,9 +1323,22 @@ async function regenerateAndDownloadCerts() {
   )
     return
 
+  /* Delivery opt-in — the path for certs awarded BEFORE delivery
+     existed (per-row awards pre-2026-12-01). Separate confirm so a
+     routine rebuild doesn't surprise-email the whole roster. */
+  const deliverToo = confirm(
+    'Also DELIVER the rebuilt certs?\n\n' +
+      'OK — each cert is also filed to the employee\'s clinical file and ' +
+      'emailed to them from clinical@wallercountyems.com. Use this for certs ' +
+      'awarded before delivery existed. Re-delivering adds another copy to ' +
+      'the clinical file.\n\n' +
+      'Cancel — just rebuild and download the ZIP (no filing, no email).',
+  )
+
   regening.value = true
   regenProgress.value = 0
   regenSummary.value = null
+  deliveryNote.value = null
   const summary: RegenSummary = { rebuilt: 0, newly: 0, skipped: 0, failures: 0 }
   try {
     // Same context fetch the award flow uses — keeps overrides + eval/
@@ -1378,6 +1402,7 @@ async function regenerateAndDownloadCerts() {
           certNumber,
           path: archived.path,
         })
+        if (deliverToo) await deliverCert(a, ctx, certNumber, hoursForCert, pdf)
         summary.rebuilt++
       } catch (err) {
         console.error('[regenCe] failed for', a.studentEmail, err)
@@ -1394,6 +1419,12 @@ async function regenerateAndDownloadCerts() {
     link.click()
     URL.revokeObjectURL(url)
     regenSummary.value = summary
+    if (deliverToo && summary.rebuilt > 0) {
+      deliveryNote.value =
+        `${ctx.delivery.filed} filed to clinical files · ${ctx.delivery.emailed} emailed from clinical@` +
+        (ctx.delivery.issues.length ? ` · ${ctx.delivery.issues.length} delivery issue${ctx.delivery.issues.length === 1 ? '' : 's'}` : '')
+      if (ctx.delivery.issues.length) console.warn('[ceDeliver] issues:', ctx.delivery.issues)
+    }
     await load(session.sessionId)
   } finally {
     regening.value = false
@@ -2821,6 +2852,7 @@ function fmtSubmittedAt(ts: string) {
               <span class="ce-stat__l">Failed (see console)</span>
             </div>
           </div>
+          <p v-if="deliveryNote" class="ce-summary__deliver">{{ deliveryNote }}</p>
         </div>
       </div>
     </template>

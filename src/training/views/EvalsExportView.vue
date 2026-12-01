@@ -109,7 +109,7 @@ async function generateAll() {
       // Lectures use our custom CE-eval form generator; AHA card
       // classes stay on the fillable PDF template per discipline.
       const bytes = isLecture.value
-        ? generateLectureEvalPdf(ev!.answers, lectureMeta)
+        ? await generateLectureEvalPdf(ev!.answers, lectureMeta)
         : await generateSingleEvalPdf(
             ev!.answers,
             courseType.value as CourseTemplate,
