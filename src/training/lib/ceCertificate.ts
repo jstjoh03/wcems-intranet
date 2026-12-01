@@ -15,7 +15,6 @@ import jsPDF from 'jspdf'
 
 const NAVY: [number, number, number] = [15, 26, 51]
 const NAVY_DEEP: [number, number, number] = [9, 17, 34]
-const INK: [number, number, number] = [25, 35, 60]
 const INK_SOFT: [number, number, number] = [71, 85, 105]
 const MUTED: [number, number, number] = [120, 130, 150]
 const GOLD: [number, number, number] = [201, 167, 92]
@@ -208,7 +207,7 @@ export async function generateCeCertificate(
   doc.setFillColor(...GOLD)
   const dotSize = 1.8
   ;[-12, 0, 12].forEach((dx) => {
-    doc.circle(W / 2 + dx, titleY + 14, dotSize, 'F')
+    doc.circle(W / 2 + dx, titleY + 24, dotSize, 'F')
   })
 
   /* THIS CERTIFIES THAT — reads as one sentence with the name and the
@@ -217,10 +216,10 @@ export async function generateCeCertificate(
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(10)
   doc.setTextColor(...MUTED)
-  doc.text('THIS CERTIFIES THAT', W / 2, titleY + 48, { align: 'center', charSpace: 2 })
+  doc.text('THIS CERTIFIES THAT', W / 2, titleY + 56, { align: 'center', charSpace: 2 })
 
   /* Name — serif, like every display name in the portal */
-  const nameY = titleY + 88
+  const nameY = titleY + 94
   doc.setFont('times', 'normal')
   doc.setFontSize(33)
   doc.setTextColor(...NAVY)
@@ -233,25 +232,26 @@ export async function generateCeCertificate(
   doc.setLineWidth(0.4)
   doc.line(W / 2 - nameWidth / 2, nameY + 12, W / 2 + nameWidth / 2, nameY + 12)
 
-  /* Body */
+  /* Body — serif for the display items (title, name, lecture), one
+   *  consistent sans for the supporting lines, like a printed cert. */
   doc.setFont('helvetica', 'normal')
-  doc.setFontSize(12)
+  doc.setFontSize(11.5)
   doc.setTextColor(...INK_SOFT)
   doc.text(
     'has successfully completed the continuing education lecture',
     W / 2,
-    nameY + 40,
+    nameY + 38,
     { align: 'center' },
   )
 
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(16)
-  doc.setTextColor(...INK)
+  doc.setFont('times', 'normal')
+  doc.setFontSize(19)
+  doc.setTextColor(...NAVY)
   doc.text(input.lectureTitle, W / 2, nameY + 66, { align: 'center' })
 
-  /* Hours line — large, gold-highlighted */
+  /* Hours line */
   doc.setFont('helvetica', 'bold')
-  doc.setFontSize(14)
+  doc.setFontSize(13)
   doc.setTextColor(...NAVY)
   const hoursTxt = `${input.ceHours} Contact Hours`
   doc.text(hoursTxt, W / 2, nameY + 92, { align: 'center' })
@@ -271,12 +271,12 @@ export async function generateCeCertificate(
   const providerNum = DSHS_CE_PROVIDER_NUMBER.trim()
   if (providerNum) {
     doc.setFont('helvetica', 'bold')
-    doc.setFontSize(12)
+    doc.setFontSize(11)
     doc.setTextColor(...NAVY)
     doc.text(
       `Texas DSHS CE Program No. ${providerNum}`,
       W / 2,
-      nameY + 140,
+      nameY + 138,
       { align: 'center' },
     )
   }
