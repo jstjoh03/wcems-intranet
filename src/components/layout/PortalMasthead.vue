@@ -33,7 +33,8 @@ interface NavItem {
   url?: string
   children?: NavChild[]
   adminOnly?: boolean
-  match?: string // route-prefix that marks this item active
+  /** Route prefix(es) that mark this item active. */
+  match?: string | string[]
 }
 
 const auth = useAuthStore()
@@ -43,49 +44,20 @@ const { clinicalNav } = useClinicalAccess()
 const { isInstructor: isTrainingInstructor } = useTrainingInstructor()
 const { canSeeSchedule } = useScheduleAccess()
 
-const ADMIN_CHILDREN: NavChild[] = [
-  { label: 'Manage Employees', to: '/admin/employees' },
-  { label: 'Manage Stations', to: '/admin/stations' },
-  { label: 'Manage Hospitals', to: '/admin/hospitals' },
-  { label: 'Manage Call Volume', to: '/admin/call-volume' },
-  { label: 'Manage Classes', to: '/admin/training' },
-  { label: 'Manage Training Library', to: '/admin/training-recordings' },
-  { label: 'Manage Required Training', to: '/admin/required-training' },
-  { label: 'Manage Policies', to: '/admin/policies' },
-  { label: 'Manage Admin Staff', to: '/admin/admin-staff' },
-  { label: 'Manage Quick Links', to: '/admin/quick-links' },
-  { label: 'Kudos', to: '/admin/kudos' },
-  { label: 'Question of the Week', to: '/admin/qotw' },
-  { label: 'Badge Maker', to: '/admin/badge-maker' },
-  { label: 'Business Cards', to: '/admin/contact-cards' },
-  { label: 'Usage', to: '/admin/usage' },
-  { label: 'Assistant', to: '/admin/assistant' },
-  /* MD-session tool, hosted as a Claude artifact — private to the CDO's
-     account; other admins need it shared before the link opens. */
-  { label: 'Protocol Review Wizard', url: 'https://claude.ai/code/artifact/9b248f36-5169-40b1-a6ee-ae9bb34ab7da' },
-]
-
+/* Six grouped destinations + Systems + one Admin entry (redesign
+   step 3, mockup approved 2026-12-01). New features land INSIDE a
+   group, never as another top-level link — thirteen peers up here was
+   the "side projects glued together" feel. */
 const nav = computed<NavItem[]>(() => [
   { label: 'Home', to: '/', match: 'exact-home' },
-  { label: 'Directory', to: '/directory', match: '/directory' },
-  { label: 'Protocols', to: '/protocols', match: '/protocols' },
   {
-    label: 'Training',
-    match: '/training',
+    label: 'Clinical',
+    match: ['/clinical', '/clinical-development', '/protocols'],
     children: [
-      { label: 'Upcoming Classes', to: '/training' },
-      { label: 'Training Library', to: '/training/recordings' },
-      { label: 'Required Training', to: '/training/required' },
       /* Role-targeted: editors → the full Clinical Development section,
-         supervisors/FTOs → FTEP, crew → their own progress. Skills Day
-         moved off the menu (Justin, 2026-08-24) — it lives as a card on
-         the Training page for evaluators. */
+         supervisors/FTOs → FTEP, crew → their own progress. */
       { label: clinicalNav.value.label, to: clinicalNav.value.to },
-      /* AHA card classes + lectures management (ported training PWA) —
-         visible only to the training_instructors allowlist. */
-      ...(isTrainingInstructor.value
-        ? [{ label: 'Manage Card Classes & Lectures', to: '/training/manage' }]
-        : []),
+      { label: 'Protocols', to: '/protocols' },
     ],
   },
   /* Soft-launch: appears for exactly the people the module admits —
@@ -94,18 +66,47 @@ const nav = computed<NavItem[]>(() => [
   ...(canSeeSchedule.value
     ? [{ label: 'Scheduling', to: '/schedule', match: '/schedule' } as NavItem]
     : []),
-  /* Command staff (supervisors + admins): ops dashboard, the native
-     Supervisor Daily Summary, and its archive. */
-  ...(auth.isSupervisor
-    ? [{ label: 'Command', to: '/command', match: '/command' } as NavItem]
-    : []),
-  /* Event equipment check-out: board for everyone, check-out/registry
-     for supervisors, admins, and granted staff. */
-  { label: 'Equipment', to: '/equipment', match: '/equipment' },
-  { label: 'Policies', to: '/policies', match: '/policies' },
-  { label: 'Hospitals', to: '/hospitals', match: '/hospitals' },
-  { label: 'MIH Referral', to: '/mih-referral', match: '/mih-referral' },
-  { label: 'Uniforms', url: 'https://uniforms.wallercountyems.com' },
+  {
+    label: 'Training',
+    match: ['/training', '/my-certs'],
+    children: [
+      { label: 'Upcoming Classes', to: '/training' },
+      { label: 'Training Library', to: '/training/recordings' },
+      { label: 'Required Training', to: '/training/required' },
+      /* Volunteers manage certs in the portal; paid staff use Paycom. */
+      ...(auth.appUser?.employmentType === 'volunteer'
+        ? [{ label: 'My Certifications', to: '/my-certs' }]
+        : []),
+      /* AHA card classes + lectures management (ported training PWA) —
+         visible only to the training_instructors allowlist. */
+      ...(isTrainingInstructor.value
+        ? [{ label: 'Manage Card Classes & Lectures', to: '/training/manage' }]
+        : []),
+    ],
+  },
+  {
+    label: 'Field Ops',
+    match: ['/hospitals', '/mih-referral', '/equipment', '/command', '/insights'],
+    children: [
+      { label: 'Hospitals', to: '/hospitals' },
+      { label: 'MIH Patient Referral', to: '/mih-referral' },
+      { label: 'Event Equipment', to: '/equipment' },
+      /* Command staff (supervisors + admins): ops dashboard, the native
+         Supervisor Daily Summary, and its archive. */
+      ...(auth.isSupervisor ? [{ label: 'Command', to: '/command' }] : []),
+      { label: 'Call Volume Insights', to: '/insights' },
+      { label: 'Uniforms', url: 'https://uniforms.wallercountyems.com' },
+    ],
+  },
+  {
+    label: 'People',
+    match: ['/directory', '/admin-staff', '/policies'],
+    children: [
+      { label: 'Employee Directory', to: '/directory' },
+      { label: 'Admin Staff', to: '/admin-staff' },
+      { label: 'Policies', to: '/policies' },
+    ],
+  },
   {
     label: 'Systems',
     children: links.value.map((l) => ({
@@ -114,15 +115,16 @@ const nav = computed<NavItem[]>(() => [
       category: l.category,
     })),
   },
-  ...(auth.isAdmin
-    ? [{ label: 'Admin', match: '/admin', children: ADMIN_CHILDREN, adminOnly: true } as NavItem]
-    : []),
+  /* ONE entry — the Admin Console at /admin is the index of every
+     admin surface (adminRegistry.ts). */
+  ...(auth.isAdmin ? [{ label: 'Admin', to: '/admin', match: '/admin' } as NavItem] : []),
 ])
 
 function isActive(item: NavItem): boolean {
   if (item.match === 'exact-home') return route.path === '/'
   if (!item.match) return false
-  return route.path.startsWith(item.match)
+  const prefixes = Array.isArray(item.match) ? item.match : [item.match]
+  return prefixes.some((p) => route.path.startsWith(p))
 }
 
 /* One dropdown open at a time; closes on route change, outside click,

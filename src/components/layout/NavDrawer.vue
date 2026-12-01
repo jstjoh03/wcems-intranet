@@ -96,36 +96,65 @@ const sections: NavItem[] = [
   { id: 'library', label: 'Training Library', icon: Film, hash: '#library' },
 ]
 
-const pages = computed<NavItem[]>(() => [
-  { label: 'Home', to: '/', icon: Home },
-  { label: 'Protocols', to: '/protocols', icon: BookOpen },
+/* The same six grouped destinations the masthead shows (redesign
+   step 3) — the drawer renders them as titled sections instead of one
+   sixteen-link wall. New features land inside a group. */
+interface NavGroup {
+  title: string | null
+  items: NavItem[]
+}
+const pageGroups = computed<NavGroup[]>(() => [
+  { title: null, items: [{ label: 'Home', to: '/', icon: Home }] },
+  {
+    title: 'Clinical',
+    items: [
+      /* Role-targeted: editors → the full Clinical Development section,
+         supervisors/FTOs → FTEP, crew → their own progress. Skills Day
+         moved off the menu — evaluators reach it from the Training page. */
+      { label: clinicalNav.value.label, to: clinicalNav.value.to, icon: TrendingUp },
+      { label: 'Protocols', to: '/protocols', icon: BookOpen },
+    ],
+  },
   /* Soft-launch: editors, supervisors, and pilot testers only until
      the crew-wide opening. */
-  ...(canSeeSchedule.value ? [{ label: 'Scheduling', to: '/schedule', icon: CalendarDays }] : []),
-  /* Command staff (supervisors + admins) only. */
-  ...(auth.isSupervisor ? [{ label: 'Command', to: '/command', icon: Radio }] : []),
-  { label: 'Event Equipment', to: '/equipment', icon: Boxes },
-  { label: 'MIH Patient Referral', to: '/mih-referral', icon: HeartHandshake },
-  { label: 'Hospitals', to: '/hospitals', icon: Hospital },
-  { label: 'Upcoming Classes', to: '/training', icon: GraduationCap },
-  { label: 'Training Library', to: '/training/recordings', icon: Film },
-  { label: 'Required Training', to: '/training/required', icon: ShieldCheck },
-  /* Volunteers manage certs in the portal; paid staff use Paycom. */
-  ...(auth.appUser?.employmentType === 'volunteer'
-    ? [{ label: 'My Certifications', to: '/my-certs', icon: ShieldCheck }]
+  ...(canSeeSchedule.value
+    ? [{ title: 'Scheduling', items: [{ label: 'Schedule', to: '/schedule', icon: CalendarDays }] }]
     : []),
-  /* Role-targeted: editors → the full Clinical Development section,
-     supervisors/FTOs → FTEP, crew → their own progress. Skills Day
-     moved off the menu — evaluators reach it from the Training page. */
-  { label: clinicalNav.value.label, to: clinicalNav.value.to, icon: TrendingUp },
-  ...(isTrainingInstructor.value
-    ? [{ label: 'Manage Card Classes & Lectures', to: '/training/manage', icon: GraduationCap }]
-    : []),
-  { label: 'Policies', to: '/policies', icon: FileText },
-  { label: 'Employee Directory', to: '/directory', icon: Contact },
-  { label: 'Call Volume Insights', to: '/insights', icon: BarChart3 },
-  { label: 'Admin Staff', to: '/admin-staff', icon: Building2 },
-  { label: 'HR Hub', to: '/', icon: Briefcase, badge: 'Soon' },
+  {
+    title: 'Training',
+    items: [
+      { label: 'Upcoming Classes', to: '/training', icon: GraduationCap },
+      { label: 'Training Library', to: '/training/recordings', icon: Film },
+      { label: 'Required Training', to: '/training/required', icon: ShieldCheck },
+      /* Volunteers manage certs in the portal; paid staff use Paycom. */
+      ...(auth.appUser?.employmentType === 'volunteer'
+        ? [{ label: 'My Certifications', to: '/my-certs', icon: ShieldCheck }]
+        : []),
+      ...(isTrainingInstructor.value
+        ? [{ label: 'Manage Card Classes & Lectures', to: '/training/manage', icon: GraduationCap }]
+        : []),
+    ],
+  },
+  {
+    title: 'Field Ops',
+    items: [
+      { label: 'Hospitals', to: '/hospitals', icon: Hospital },
+      { label: 'MIH Patient Referral', to: '/mih-referral', icon: HeartHandshake },
+      { label: 'Event Equipment', to: '/equipment', icon: Boxes },
+      /* Command staff (supervisors + admins) only. */
+      ...(auth.isSupervisor ? [{ label: 'Command', to: '/command', icon: Radio }] : []),
+      { label: 'Call Volume Insights', to: '/insights', icon: BarChart3 },
+    ],
+  },
+  {
+    title: 'People',
+    items: [
+      { label: 'Employee Directory', to: '/directory', icon: Contact },
+      { label: 'Admin Staff', to: '/admin-staff', icon: Building2 },
+      { label: 'Policies', to: '/policies', icon: FileText },
+      { label: 'HR Hub', to: '/', icon: Briefcase, badge: 'Soon' },
+    ],
+  },
 ])
 /* ONE entry: everything admin lives inside the console at /admin
    (redesign step 2 — seventeen flat "Manage…" links read as chaos).
@@ -254,11 +283,11 @@ function openProfile() {
         </div>
       </section>
 
-      <section class="mt-6">
-        <Eyebrow class="px-2 mb-2">Pages</Eyebrow>
+      <section v-for="g in pageGroups" :key="g.title ?? 'top'" :class="g.title ? 'mt-5' : 'mt-6'">
+        <Eyebrow v-if="g.title" class="px-2 mb-2">{{ g.title }}</Eyebrow>
         <div class="space-y-0.5">
           <button
-            v-for="p in pages"
+            v-for="p in g.items"
             :key="p.label"
             type="button"
             class="nav-item"
