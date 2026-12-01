@@ -48,77 +48,128 @@ const routes: RouteRecordRaw[] = [
     name: 'training-recordings',
     component: () => import('@/views/TrainingRecordingsView.vue'),
   },
+  /* ── Admin Console (/admin): one shell, every management screen a
+        child route. URLs are unchanged — the old flat /admin/* routes
+        became children, so bookmarks and deep links keep working. The
+        chromeless tools (protocols manager, badge maker) stay
+        top-level: they bring their own full-viewport chrome. Access
+        metas live on the children, NOT the parent, because the
+        required-training roster is supervisor-readable. */
   {
-    path: '/admin/stations',
-    name: 'admin-stations',
-    component: () => import('@/views/admin/ManageStationsView.vue'),
-    meta: { adminOnly: true },
-  },
-  {
-    path: '/admin/contact-cards',
-    name: 'admin-contact-cards',
-    component: () => import('@/views/admin/ManageContactCardsView.vue'),
-    meta: { adminOnly: true },
-  },
-  {
-    path: '/admin/hospitals',
-    name: 'admin-hospitals',
-    component: () => import('@/views/admin/ManageHospitalsView.vue'),
-    meta: { adminOnly: true },
-  },
-  {
-    path: '/admin/employees',
-    name: 'admin-employees',
-    component: () => import('@/views/admin/ManageEmployeesView.vue'),
-    meta: { adminOnly: true },
-  },
-  {
-    path: '/admin/call-volume',
-    name: 'admin-call-volume',
-    component: () => import('@/views/admin/ManageCallVolumeView.vue'),
-    meta: { adminOnly: true },
-  },
-  {
-    path: '/admin/training',
-    name: 'admin-training',
-    component: () => import('@/views/admin/ManageTrainingView.vue'),
-    meta: { adminOnly: true },
-  },
-  {
-    path: '/admin/training-recordings',
-    name: 'admin-training-recordings',
-    component: () => import('@/views/admin/ManageTrainingRecordingsView.vue'),
-    meta: { adminOnly: true },
-  },
-  {
-    path: '/admin/kudos',
-    name: 'manage-kudos',
-    component: () => import('@/views/admin/ManageKudosView.vue'),
-    meta: { adminOnly: true },
-  },
-  {
-    path: '/admin/qotw',
-    name: 'manage-qotw',
-    component: () => import('@/views/admin/ManageQotwView.vue'),
-    meta: { adminOnly: true },
-  },
-  {
-    path: '/admin/quick-links',
-    name: 'admin-quick-links',
-    component: () => import('@/views/admin/ManageQuickLinksView.vue'),
-    meta: { adminOnly: true },
-  },
-  {
-    path: '/admin/usage',
-    name: 'admin-usage',
-    component: () => import('@/views/admin/AdminUsageView.vue'),
-    meta: { adminOnly: true },
-  },
-  {
-    path: '/admin/assistant',
-    name: 'admin-assistant',
-    component: () => import('@/views/admin/AdminAssistantView.vue'),
-    meta: { adminOnly: true },
+    path: '/admin',
+    component: () => import('@/views/admin/AdminShellView.vue'),
+    children: [
+      {
+        path: '',
+        name: 'admin-home',
+        component: () => import('@/views/admin/AdminHomeView.vue'),
+        meta: { adminOnly: true },
+      },
+      {
+        path: 'stations',
+        name: 'admin-stations',
+        component: () => import('@/views/admin/ManageStationsView.vue'),
+        meta: { adminOnly: true },
+      },
+      {
+        path: 'contact-cards',
+        name: 'admin-contact-cards',
+        component: () => import('@/views/admin/ManageContactCardsView.vue'),
+        meta: { adminOnly: true },
+      },
+      {
+        path: 'hospitals',
+        name: 'admin-hospitals',
+        component: () => import('@/views/admin/ManageHospitalsView.vue'),
+        meta: { adminOnly: true },
+      },
+      {
+        path: 'employees',
+        name: 'admin-employees',
+        component: () => import('@/views/admin/ManageEmployeesView.vue'),
+        meta: { adminOnly: true },
+      },
+      {
+        path: 'call-volume',
+        name: 'admin-call-volume',
+        component: () => import('@/views/admin/ManageCallVolumeView.vue'),
+        meta: { adminOnly: true },
+      },
+      {
+        path: 'training',
+        name: 'admin-training',
+        component: () => import('@/views/admin/ManageTrainingView.vue'),
+        meta: { adminOnly: true },
+      },
+      {
+        path: 'training-recordings',
+        name: 'admin-training-recordings',
+        component: () => import('@/views/admin/ManageTrainingRecordingsView.vue'),
+        meta: { adminOnly: true },
+      },
+      {
+        path: 'kudos',
+        name: 'manage-kudos',
+        component: () => import('@/views/admin/ManageKudosView.vue'),
+        meta: { adminOnly: true },
+      },
+      {
+        path: 'qotw',
+        name: 'manage-qotw',
+        component: () => import('@/views/admin/ManageQotwView.vue'),
+        meta: { adminOnly: true },
+      },
+      {
+        path: 'quick-links',
+        name: 'admin-quick-links',
+        component: () => import('@/views/admin/ManageQuickLinksView.vue'),
+        meta: { adminOnly: true },
+      },
+      {
+        path: 'usage',
+        name: 'admin-usage',
+        component: () => import('@/views/admin/AdminUsageView.vue'),
+        meta: { adminOnly: true },
+      },
+      {
+        path: 'assistant',
+        name: 'admin-assistant',
+        component: () => import('@/views/admin/AdminAssistantView.vue'),
+        meta: { adminOnly: true },
+      },
+      {
+        path: 'required-training',
+        name: 'admin-required-training',
+        component: () => import('@/views/admin/ManageRequiredTrainingView.vue'),
+        meta: { adminOnly: true },
+      },
+      {
+        path: 'required-training/:id',
+        name: 'admin-required-training-roster',
+        component: () => import('@/views/admin/RequiredTrainingRosterView.vue'),
+        /* Supervisors read completion progress; manage stays admin (the
+           view hides overrides/mark-complete for them). */
+        meta: { supervisorOnly: true },
+      },
+      {
+        path: 'policies',
+        name: 'admin-policies',
+        component: () => import('@/views/admin/ManagePoliciesView.vue'),
+        meta: { adminOnly: true },
+      },
+      {
+        path: 'policies/:id',
+        name: 'admin-policy-roster',
+        component: () => import('@/views/admin/PolicyRosterView.vue'),
+        meta: { adminOnly: true },
+      },
+      {
+        path: 'admin-staff',
+        name: 'admin-admin-staff',
+        component: () => import('@/views/admin/ManageAdminStaffView.vue'),
+        meta: { adminOnly: true },
+      },
+    ],
   },
   {
     path: '/training/required',
@@ -129,20 +180,6 @@ const routes: RouteRecordRaw[] = [
     path: '/training/required/:id',
     name: 'required-training-detail',
     component: () => import('@/views/RequiredTrainingDetailView.vue'),
-  },
-  {
-    path: '/admin/required-training',
-    name: 'admin-required-training',
-    component: () => import('@/views/admin/ManageRequiredTrainingView.vue'),
-    meta: { adminOnly: true },
-  },
-  {
-    path: '/admin/required-training/:id',
-    name: 'admin-required-training-roster',
-    component: () => import('@/views/admin/RequiredTrainingRosterView.vue'),
-    /* Supervisors read completion progress; manage stays admin (the
-       view hides overrides/mark-complete for them). */
-    meta: { supervisorOnly: true },
   },
   /* Command module — operational picture + the native Supervisor Daily
      Summary (command staff = supervisors + admins). */
@@ -173,24 +210,6 @@ const routes: RouteRecordRaw[] = [
     path: '/policies/:id',
     name: 'policy-detail',
     component: () => import('@/views/PolicyDetailView.vue'),
-  },
-  {
-    path: '/admin/policies',
-    name: 'admin-policies',
-    component: () => import('@/views/admin/ManagePoliciesView.vue'),
-    meta: { adminOnly: true },
-  },
-  {
-    path: '/admin/policies/:id',
-    name: 'admin-policy-roster',
-    component: () => import('@/views/admin/PolicyRosterView.vue'),
-    meta: { adminOnly: true },
-  },
-  {
-    path: '/admin/admin-staff',
-    name: 'admin-admin-staff',
-    component: () => import('@/views/admin/ManageAdminStaffView.vue'),
-    meta: { adminOnly: true },
   },
   {
     path: '/mih-referral',

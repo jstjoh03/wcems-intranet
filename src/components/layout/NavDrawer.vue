@@ -15,7 +15,6 @@ import {
   Briefcase,
   FileText,
   Settings,
-  LayoutGrid,
   Home,
   Film,
   Contact,
@@ -23,14 +22,10 @@ import {
   ChevronDown,
   ShieldCheck,
   BookOpen,
-  Heart,
   HeartHandshake,
   TrendingUp,
-  IdCard,
   ExternalLink,
   Boxes,
-  MessageCircleQuestion,
-  QrCode,
   Radio,
 } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
@@ -132,27 +127,11 @@ const pages = computed<NavItem[]>(() => [
   { label: 'Admin Staff', to: '/admin-staff', icon: Building2 },
   { label: 'HR Hub', to: '/', icon: Briefcase, badge: 'Soon' },
 ])
-const adminPages: NavItem[] = [
-  { label: 'Manage Employees', to: '/admin/employees', icon: Users },
-  { label: 'Manage Stations', to: '/admin/stations', icon: Settings },
-  { label: 'Manage Hospitals', to: '/admin/hospitals', icon: Hospital },
-  { label: 'Manage Call Volume', to: '/admin/call-volume', icon: BarChart3 },
-  { label: 'Manage Classes', to: '/admin/training', icon: GraduationCap },
-  { label: 'Manage Training Library', to: '/admin/training-recordings', icon: Film },
-  { label: 'Manage Required Training', to: '/admin/required-training', icon: ShieldCheck },
-  { label: 'Manage Policies', to: '/admin/policies', icon: FileText },
-  { label: 'Manage Admin Staff', to: '/admin/admin-staff', icon: Building2 },
-  { label: 'Manage Quick Links', to: '/admin/quick-links', icon: LayoutGrid },
-  { label: 'Kudos', to: '/admin/kudos', icon: Heart },
-  { label: 'Question of the Week', to: '/admin/qotw', icon: MessageCircleQuestion },
-  { label: 'Badge Maker', to: '/admin/badge-maker', icon: IdCard },
-  { label: 'Business Cards', to: '/admin/contact-cards', icon: QrCode },
-  { label: 'Usage', to: '/admin/usage', icon: Activity },
-  { label: 'Assistant', to: '/admin/assistant', icon: MessageCircleQuestion },
-  /* MD-session tool, hosted as a Claude artifact — private to the CDO's
-     account; other admins need it shared before the link opens. */
-  { label: 'Protocol Review Wizard', url: 'https://claude.ai/code/artifact/9b248f36-5169-40b1-a6ee-ae9bb34ab7da', icon: ExternalLink },
-]
+/* ONE entry: everything admin lives inside the console at /admin
+   (redesign step 2 — seventeen flat "Manage…" links read as chaos).
+   The console's registry (adminRegistry.ts) is the full index, the
+   Protocol Review Wizard external link included. */
+const adminPages: NavItem[] = [{ label: 'Admin Console', to: '/admin', icon: Settings }]
 
 function jumpTo(item: NavItem) {
   if (item.url) {
