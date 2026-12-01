@@ -2,9 +2,10 @@ import jsPDF from 'jspdf'
 import type { ReportRow, ReportSummary } from '@/composables/useTrainingReports'
 
 /**
- * Monthly Training & Education Report — minimal-letterhead B&W PDF for
- * the board packet. Same letterhead language as the compliance report:
- * crest + WALLER COUNTY block, double rule, dated footer. The table
+ * Monthly Training & Education Report — COLOR letterhead PDF (navy +
+ * gold house palette, color crest) for emailing and presenting at any
+ * meeting; the header is meeting-neutral (Justin, 2026-12-01 — no
+ * "Board of Directors", it gets used in multiple rooms). The table
  * mirrors the old spreadsheet exactly: DATE · TRAINING · IN-PERSON ·
  * VIRTUAL · TOTAL · NOTES, then the MONTH SUMMARY box.
  */
@@ -19,10 +20,12 @@ function pdfSafe(s: string): string {
     .replace(/[^ -ÿ–—‘’“”•·…]/g, '')
 }
 
-const BLACK: [number, number, number] = [20, 20, 20]
-const INK: [number, number, number] = [35, 35, 35]
-const INK_SOFT: [number, number, number] = [85, 85, 85]
-const LINE: [number, number, number] = [200, 200, 200]
+/* House palette: navy carries the text weight, gold the accents. */
+const NAVY: [number, number, number] = [15, 26, 51]
+const INK: [number, number, number] = [35, 42, 60]
+const INK_SOFT: [number, number, number] = [95, 103, 120]
+const LINE: [number, number, number] = [205, 210, 220]
+const GOLD: [number, number, number] = [176, 141, 66]
 
 async function loadImageAsBase64(url: string): Promise<string | null> {
   try {
@@ -68,7 +71,7 @@ export async function generateTrainingReportPdf(input: TrainingReportPdfInput): 
   const H = doc.internal.pageSize.getHeight()
   const MARGIN = 52
 
-  const crest = await loadImageAsBase64(`${window.location.origin}/wcems-patch-bw.jpg`)
+  const crest = await loadImageAsBase64(`${window.location.origin}/wcems-patch.png`)
   const CREST_W = 40
   const CREST_H = CREST_W * (280 / 262)
 
@@ -77,11 +80,11 @@ export async function generateTrainingReportPdf(input: TrainingReportPdfInput): 
 
   function pageHeader() {
     const top = 34
-    if (crest) doc.addImage(crest, 'JPEG', MARGIN, top - 6, CREST_W, CREST_H, 'wcems-crest-bw')
+    if (crest) doc.addImage(crest, 'PNG', MARGIN, top - 6, CREST_W, CREST_H, 'wcems-crest')
     const tx = MARGIN + CREST_W + 14
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(15)
-    doc.setTextColor(...BLACK)
+    doc.setTextColor(...NAVY)
     doc.text('WALLER COUNTY', tx, top + 10, { charSpace: 1.2 })
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(9)
@@ -93,17 +96,19 @@ export async function generateTrainingReportPdf(input: TrainingReportPdfInput): 
 
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(8)
-    doc.setTextColor(...BLACK)
-    doc.text('EDUCATION & TRAINING', W - MARGIN, top + 10, { align: 'right', charSpace: 0.8 })
+    doc.setTextColor(...NAVY)
+    doc.text('TRAINING AND EDUCATION', W - MARGIN, top + 10, { align: 'right', charSpace: 0.8 })
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(8)
     doc.setTextColor(...INK_SOFT)
-    doc.text('Board of Directors — monthly report', W - MARGIN, top + 23, { align: 'right' })
+    /* Meeting-neutral — this report gets presented in multiple rooms. */
+    doc.text('Monthly report', W - MARGIN, top + 23, { align: 'right' })
 
-    doc.setDrawColor(...BLACK)
+    doc.setDrawColor(...NAVY)
     doc.setLineWidth(1.2)
     doc.line(MARGIN, top + 46, W - MARGIN, top + 46)
-    doc.setLineWidth(0.4)
+    doc.setDrawColor(...GOLD)
+    doc.setLineWidth(0.6)
     doc.line(MARGIN, top + 50, W - MARGIN, top + 50)
     y = top + 70
   }
@@ -112,7 +117,7 @@ export async function generateTrainingReportPdf(input: TrainingReportPdfInput): 
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(7.5)
     doc.setTextColor(...INK_SOFT)
-    doc.text('Waller County EMS  ·  Education & Training', MARGIN, H - 30)
+    doc.text('Waller County EMS  ·  Training and Education', MARGIN, H - 30)
     const filed = input.filedAt
       ? `Filed ${new Date(input.filedAt).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}${input.filedByName ? ` by ${input.filedByName}` : ''}`
       : `Generated ${new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })} from the employee portal`
@@ -132,7 +137,7 @@ export async function generateTrainingReportPdf(input: TrainingReportPdfInput): 
 
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(13)
-  doc.setTextColor(...BLACK)
+  doc.setTextColor(...NAVY)
   doc.text('MONTHLY TRAINING & EDUCATION REPORT', MARGIN, y, { charSpace: 0.6 })
   y += 15
   doc.setFont('helvetica', 'normal')
@@ -161,7 +166,7 @@ export async function generateTrainingReportPdf(input: TrainingReportPdfInput): 
     doc.text('TOTAL', C_TOT, y, { align: 'right', charSpace: 0.6 })
     doc.text('NOTES', C_NOTES, y, { charSpace: 0.6 })
     y += 5
-    doc.setDrawColor(...BLACK)
+    doc.setDrawColor(...NAVY)
     doc.setLineWidth(0.8)
     doc.line(MARGIN, y, W - MARGIN, y)
     y += 12
@@ -212,12 +217,12 @@ export async function generateTrainingReportPdf(input: TrainingReportPdfInput): 
   needRoom(78)
   y += 8
   const boxH = 58
-  doc.setDrawColor(...BLACK)
+  doc.setDrawColor(...NAVY)
   doc.setLineWidth(1)
   doc.rect(MARGIN, y, W - MARGIN * 2, boxH)
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(7.5)
-  doc.setTextColor(...BLACK)
+  doc.setTextColor(...NAVY)
   doc.text('MONTH SUMMARY', MARGIN + 14, y + 16, { charSpace: 0.8 })
   const cells: Array<[string, string]> = [
     [String(input.summary.trainings), 'TRAININGS HELD'],
@@ -230,7 +235,7 @@ export async function generateTrainingReportPdf(input: TrainingReportPdfInput): 
     const cx = MARGIN + 14 + cellW * i
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(15)
-    doc.setTextColor(...BLACK)
+    doc.setTextColor(...NAVY)
     doc.text(n, cx, y + 38)
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(6.5)
@@ -251,7 +256,7 @@ export async function generateTrainingReportPdf(input: TrainingReportPdfInput): 
     doc.setTextColor(...INK_SOFT)
     doc.text('ADDITIONAL NOTES', MARGIN, y, { charSpace: 0.6 })
     y += 5
-    doc.setDrawColor(...BLACK)
+    doc.setDrawColor(...NAVY)
     doc.setLineWidth(0.8)
     doc.line(MARGIN, y, W - MARGIN, y)
     y += 13
