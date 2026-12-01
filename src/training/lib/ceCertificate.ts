@@ -185,14 +185,14 @@ export async function generateCeCertificate(
    *  with the patch holding the left — the left-aligned text block
    *  read off-center against the rest of the certificate. */
   doc.setFont('helvetica', 'normal')
-  doc.setFontSize(12.5)
-  doc.setTextColor(...GOLD_SOFT)
-  doc.text('WALLER COUNTY EMERGENCY MEDICAL SERVICES', W / 2, headerY + 45, {
+  doc.setFontSize(14.5)
+  doc.setTextColor(255, 255, 255)
+  doc.text('WALLER COUNTY EMERGENCY MEDICAL SERVICES', W / 2, headerY + 44, {
     align: 'center',
     charSpace: 2.2,
   })
   doc.setFontSize(8.5)
-  doc.setTextColor(168, 178, 200)
+  doc.setTextColor(...GOLD_SOFT)
   doc.text('TRAINING AND EDUCATION', W / 2, headerY + 62, {
     align: 'center',
     charSpace: 1.8,
@@ -241,12 +241,7 @@ export async function generateCeCertificate(
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(11.5)
   doc.setTextColor(...INK_SOFT)
-  doc.text(
-    'has successfully completed the continuing education lecture',
-    W / 2,
-    nameY + 38,
-    { align: 'center' },
-  )
+  doc.text('has successfully completed', W / 2, nameY + 38, { align: 'center' })
 
   doc.setFont('times', 'normal')
   doc.setFontSize(19)
