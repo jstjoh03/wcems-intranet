@@ -161,13 +161,6 @@ export async function generateTrainingReportPdf(input: TrainingReportPdfInput): 
   const NOTES_W = W - MARGIN - C_NOTES
 
   function tableHead() {
-    /* The three number columns are attendance records — say so once,
-     *  spanning them (Justin, 2026-12-01). */
-    doc.setFont('helvetica', 'bold')
-    doc.setFontSize(6)
-    doc.setTextColor(...GOLD)
-    doc.text('ATTENDANCE', MARGIN + 294, y, { align: 'center', charSpace: 1 })
-    y += 9
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(7)
     doc.setTextColor(...INK_SOFT)
