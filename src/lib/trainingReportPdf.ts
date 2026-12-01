@@ -244,9 +244,7 @@ export async function generateTrainingReportPdf(input: TrainingReportPdfInput): 
    *  as the table head: small caps label, heavy rule, body text. */
   const comments = (input.comments ?? '').trim()
   if (comments) {
-    doc.setFontSize(8.5)
-    const noteLines = doc.splitTextToSize(pdfSafe(comments), W - MARGIN * 2) as string[]
-    needRoom(34 + noteLines.length * 11)
+    needRoom(46)
     y += 22
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(7)
@@ -257,13 +255,31 @@ export async function generateTrainingReportPdf(input: TrainingReportPdfInput): 
     doc.setLineWidth(0.8)
     doc.line(MARGIN, y, W - MARGIN, y)
     y += 13
+    /* Line breaks are the formatting (pdfSafe strips \n, which once ran
+       every bullet together — Justin, 2026-12-01): render the typed
+       lines one by one. A blank line is a paragraph gap; a -, • or *
+       line becomes a hanging-indent bullet. */
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(8.5)
     doc.setTextColor(...INK)
-    for (const ln of noteLines) {
-      needRoom(12)
-      doc.text(ln, MARGIN, y)
-      y += 11
+    for (const raw of comments.split(/\r?\n/)) {
+      const line = raw.trim()
+      if (!line) {
+        y += 5
+        continue
+      }
+      const bullet = /^[-•*]\s+/.test(line)
+      const content = bullet ? line.replace(/^[-•*]\s+/, '') : line
+      const indent = bullet ? 11 : 0
+      const wrapped = doc.splitTextToSize(pdfSafe(content), W - MARGIN * 2 - indent) as string[]
+      needRoom(wrapped.length * 11 + 4)
+      if (bullet) doc.text('•', MARGIN, y)
+      for (const ln of wrapped) {
+        needRoom(12)
+        doc.text(ln, MARGIN + indent, y)
+        y += 11
+      }
+      y += 2
     }
   }
 
