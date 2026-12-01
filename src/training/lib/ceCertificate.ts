@@ -134,27 +134,49 @@ export async function generateCeCertificate(
   doc.line(W - 34, H - 38, W - 34 - cornerLen, H - 38)
   doc.line(W - 34, H - 38, W - 34, H - 38 - cornerLen)
 
-  /* Header band */
+  /* Header band — house language (redesign, 2026-12-01): the deep navy
+   *  135° gradient with the gold shimmer hairline fading in from the
+   *  edges, not a flat bar with hard gold rules. jsPDF has no gradients,
+   *  so both are approximated with thin interpolated strips. */
   const headerY = 56
-  const headerH = 56
-  doc.setFillColor(...NAVY_DEEP)
-  doc.rect(60, headerY, W - 120, headerH, 'F')
-  doc.setDrawColor(...GOLD)
-  doc.setLineWidth(0.5)
-  doc.line(60, headerY, W - 60, headerY)
-  doc.line(60, headerY + headerH, W - 60, headerY + headerH)
+  const headerH = 48
+  const bandX = 60
+  const bandW = W - 120
+  const lerp = (a: readonly number[], b: readonly number[], t: number) =>
+    [0, 1, 2].map((i) => Math.round(a[i] + (b[i] - a[i]) * t)) as [number, number, number]
+  const BAND_FROM: [number, number, number] = [27, 38, 68]
+  const BAND_TO: [number, number, number] = NAVY_DEEP
+  const steps = 64
+  for (let i = 0; i < steps; i++) {
+    const t = i / (steps - 1)
+    doc.setFillColor(...lerp(BAND_FROM, BAND_TO, t))
+    doc.rect(bandX + (bandW * i) / steps, headerY, bandW / steps + 0.8, headerH, 'F')
+  }
+  /* Gold shimmer hairline along the band's bottom edge:
+   *  transparent → #C8A44D → #E8CB72 → #C8A44D → transparent. */
+  const SHIMMER_EDGE: [number, number, number] = [200, 164, 77]
+  const SHIMMER_PEAK: [number, number, number] = [232, 203, 114]
+  for (let i = 0; i < steps; i++) {
+    const t = i / (steps - 1)
+    const base = lerp(BAND_FROM, BAND_TO, t)
+    const glow = Math.pow(Math.sin(Math.PI * t), 0.7)
+    const gold = lerp(SHIMMER_EDGE, SHIMMER_PEAK, Math.sin(Math.PI * t))
+    doc.setFillColor(...lerp(base, gold, glow))
+    doc.rect(bandX + (bandW * i) / steps, headerY + headerH - 1.4, bandW / steps + 0.8, 1.4, 'F')
+  }
 
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(13)
-  doc.setTextColor(...GOLD)
-  doc.text('WALLER COUNTY EMERGENCY MEDICAL SERVICES', W / 2, headerY + 22, {
-    align: 'center',
-  })
   doc.setFont('helvetica', 'normal')
-  doc.setFontSize(9.5)
-  doc.setTextColor(225, 225, 235)
-  doc.text('Office of Medical Education & Training', W / 2, headerY + 40, {
+  doc.setFontSize(11)
+  doc.setTextColor(...GOLD_SOFT)
+  doc.text('WALLER COUNTY EMERGENCY MEDICAL SERVICES', W / 2, headerY + 20, {
     align: 'center',
+    charSpace: 2.4,
+  })
+  doc.setFontSize(8)
+  doc.setTextColor(168, 178, 200)
+  doc.text('TRAINING AND EDUCATION', W / 2, headerY + 35, {
+    align: 'center',
+    charSpace: 1.6,
   })
 
   /* Patch */
@@ -169,10 +191,13 @@ export async function generateCeCertificate(
     }
   }
 
-  /* Title */
+  /* Title — the serif display face (the portal's Instrument Serif
+   *  language; Times is jsPDF's built-in serif). No "Presented by"
+   *  line (Justin, 2026-12-01) — the instructor stays on the session
+   *  record and the signatures carry the authority. */
   const titleY = 230
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(34)
+  doc.setFont('times', 'normal')
+  doc.setFontSize(38)
   doc.setTextColor(...NAVY)
   doc.text('Certificate of Continuing Education', W / 2, titleY, { align: 'center' })
 
@@ -182,26 +207,16 @@ export async function generateCeCertificate(
     doc.circle(W / 2 + dx, titleY + 14, dotSize, 'F')
   })
 
-  /* Presented by — small line under the title so the lead instructor
-   *  is credited without needing a separate signature column. Sits
-   *  well below the gold-dot ornament (titleY + 14) for breathing room. */
-  doc.setFont('helvetica', 'italic')
-  doc.setFontSize(10)
-  doc.setTextColor(...INK_SOFT)
-  doc.text(`Presented by ${input.instructorName}`, W / 2, titleY + 38, {
-    align: 'center',
-  })
-
   /* PRESENTED TO */
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(10)
   doc.setTextColor(...MUTED)
-  doc.text('PRESENTED TO', W / 2, titleY + 60, { align: 'center', charSpace: 2 })
+  doc.text('PRESENTED TO', W / 2, titleY + 48, { align: 'center', charSpace: 2 })
 
-  /* Name */
-  const nameY = titleY + 100
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(30)
+  /* Name — serif, like every display name in the portal */
+  const nameY = titleY + 88
+  doc.setFont('times', 'normal')
+  doc.setFontSize(33)
   doc.setTextColor(...NAVY)
   doc.text(input.studentName, W / 2, nameY, { align: 'center' })
 
