@@ -35,7 +35,7 @@ import PipelineFilterBar, { type PipelineFilters } from '@/components/pipeline/P
 import PipelineTable from '@/components/pipeline/PipelineTable.vue'
 import PipelinePersonDetail from '@/components/pipeline/PipelinePersonDetail.vue'
 import PipelinePersonModal from '@/components/pipeline/PipelinePersonModal.vue'
-import PipelineActionCenter from '@/components/pipeline/PipelineActionCenter.vue'
+import ActionCenterSummary from '@/components/pipeline/ActionCenterSummary.vue'
 
 /**
  * Clinical Development — the live FTEP pipeline.
@@ -474,7 +474,7 @@ async function submitSign() {
       <div v-else-if="errorMessage" class="cd__empty">{{ errorMessage }}</div>
       <template v-else>
         <div v-if="canEdit" class="cd__actioncenter reveal" style="animation-delay: 40ms">
-          <PipelineActionCenter :people="people" @open="(p) => (editingPerson = p)" />
+          <ActionCenterSummary :people="people" />
         </div>
         <div class="reveal" style="animation-delay: 60ms">
           <PipelineStatStrip :tiles="tiles" :active="activeStat" @toggle="toggleStat" />

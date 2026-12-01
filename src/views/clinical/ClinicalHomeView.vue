@@ -3,7 +3,7 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { Search, ChevronRight, CalendarDays, GraduationCap, BadgeCheck, School, FileText } from 'lucide-vue-next'
 import ClinicalNav from '@/components/clinical/ClinicalNav.vue'
-import PipelineActionCenter from '@/components/pipeline/PipelineActionCenter.vue'
+import ActionCenterSummary from '@/components/pipeline/ActionCenterSummary.vue'
 import { useClinical } from '@/composables/useClinical'
 import { useFtep } from '@/composables/useFtep'
 import { useExams } from '@/composables/useExams'
@@ -435,7 +435,7 @@ function fmtMsgWhen(iso: string): string {
             </div>
           </section>
 
-          <PipelineActionCenter :people="clinicalPeople" @open="openFile" />
+          <ActionCenterSummary :people="clinicalPeople" />
         </div>
 
         <aside class="ch__side">

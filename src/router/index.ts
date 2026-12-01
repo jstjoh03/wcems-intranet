@@ -235,6 +235,19 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/clinical/ClinicalBoardView.vue'),
   },
   {
+    /* The CDO work queue as its own page — dismissals, compliance
+       report, notifications, requirement catalog. */
+    path: '/clinical/action-center',
+    name: 'clinical-action-center',
+    component: () => import('@/views/clinical/ActionCenterView.vue'),
+  },
+  {
+    /* Paycom / EMS1 report imports + auditable run history. */
+    path: '/clinical/imports',
+    name: 'clinical-imports',
+    component: () => import('@/views/clinical/ClinicalImportsView.vue'),
+  },
+  {
     path: '/clinical/people',
     name: 'clinical-people',
     component: () => import('@/views/clinical/ClinicalPeopleView.vue'),

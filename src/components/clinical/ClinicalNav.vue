@@ -38,6 +38,7 @@ const sections = computed<Section[]>(() =>
   canEdit.value
     ? [
         { label: 'Today', to: '/clinical', exact: true },
+        { label: 'Action Center', to: '/clinical/action-center', exact: false },
         { label: 'Board', to: '/clinical/board', exact: false },
         { label: 'FTEP', to: '/clinical/ftep', exact: false },
         { label: 'People', to: '/clinical/people', exact: false },
