@@ -196,7 +196,7 @@ function clearFilters() {
           :class="{ 'dir__row--on': mdUp && selected?.id === e.id }"
           @click="openPerson(e)"
         >
-          <Avatar :photo-url="e.photoUrl" :initials="e.initials" :size="38" :alt="''" />
+          <Avatar :photo-url="e.photoUrl" :initials="e.initials" :size="38" round :alt="''" />
           <span class="dir__row-text">
             <span class="dir__row-name">{{ e.fullName }}</span>
             <span class="dir__row-sub">

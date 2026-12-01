@@ -62,7 +62,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
           :disabled="!entry.photoUrl"
           @click="entry.photoUrl && (lightbox = true)"
         >
-          <Avatar :photo-url="entry.photoUrl" :initials="entry.initials" :size="76" :alt="entry.fullName" />
+          <Avatar :photo-url="entry.photoUrl" :initials="entry.initials" :size="76" round :alt="entry.fullName" />
           <span v-if="entry.photoUrl" class="dpc__zoom" aria-hidden="true">
             <Maximize2 :size="11" :stroke-width="2.2" />
           </span>
@@ -117,7 +117,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
       <div v-if="mates.length" class="dpc__mates">
         <span class="dpc__mates-label">On duty right now</span>
         <button v-for="m in mates" :key="m.id" type="button" class="dpc__mate" @click="emit('pick', m)">
-          <Avatar :photo-url="m.photoUrl" :initials="m.initials" :size="24" :alt="''" />
+          <Avatar :photo-url="m.photoUrl" :initials="m.initials" :size="24" round :alt="''" />
           <span class="dpc__mate-name">{{ m.fullName }}</span>
           <span v-if="m.station" class="dpc__mate-sub">· {{ m.station }}</span>
         </button>

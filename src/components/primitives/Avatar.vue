@@ -33,12 +33,15 @@ const props = withDefaults(
     size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | number
     tone?: 'on-light' | 'on-dark'
     alt?: string
+    /** Fully circular (directory rows + profile card). */
+    round?: boolean
   }>(),
   {
     photoUrl: null,
     size: 'md',
     tone: 'on-light',
     alt: '',
+    round: false,
   },
 )
 
@@ -66,6 +69,9 @@ const fontPx = computed(() => {
 })
 
 const radiusPx = computed(() => {
+  /* Circular contexts (the directory's people rows + profile card)
+     opt in via `round`; everywhere else keeps the rounded tile. */
+  if (props.round) return 999
   const s = px.value
   if (s <= 26) return 6
   if (s <= 36) return 8
