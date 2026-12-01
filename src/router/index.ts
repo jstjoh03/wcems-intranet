@@ -34,6 +34,13 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/DirectoryView.vue'),
   },
   {
+    /* One person's profile — phones route the list tap here; desktop
+       shows the same card beside the list and this serves deep links. */
+    path: '/directory/:id',
+    name: 'directory-profile',
+    component: () => import('@/views/DirectoryProfileView.vue'),
+  },
+  {
     path: '/gallery',
     name: 'gallery',
     component: () => import('@/views/GalleryView.vue'),

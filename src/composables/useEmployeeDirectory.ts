@@ -109,20 +109,19 @@ export function useEmployeeDirectory() {
     void loadDirectory()
   }
   /* Dev stub: mirror the pipeline's seeded people so pickers (megacode,
-     clinical conversations) have someone to choose. */
+     clinical conversations) have someone to choose. Shifts span A/B/C
+     so the directory's duty status always has someone on duty. */
   if (!isLive && entries.value.length === 0) {
     entries.value = [
-      { id: 'dev-1', fullName: 'Thomas Kim', firstName: 'Thomas', lastName: 'Kim' },
-      { id: 'dev-2', fullName: 'Brianna Smith', firstName: 'Brianna', lastName: 'Smith' },
-      { id: 'dev-3', fullName: 'Jordan Reyes', firstName: 'Jordan', lastName: 'Reyes' },
+      { id: 'dev-1', fullName: 'Thomas Kim', firstName: 'Thomas', lastName: 'Kim', title: 'Paramedic', shift: 'A' as const, station: 'Station 1 · Hempstead', phone: '(979) 555-0142' },
+      { id: 'dev-2', fullName: 'Brianna Smith', firstName: 'Brianna', lastName: 'Smith', title: 'Licensed Paramedic', shift: 'B' as const, station: 'Station 2 · Waller', phone: '(979) 555-0187' },
+      { id: 'dev-3', fullName: 'Jordan Reyes', firstName: 'Jordan', lastName: 'Reyes', title: 'EMT', shift: 'C' as const, station: 'Station 1 · Hempstead', phone: null },
+      { id: 'dev-4', fullName: 'Ashley Dodd', firstName: 'Ashley', lastName: 'Dodd', title: 'Licensed Paramedic', shift: 'A' as const, station: 'Station 3 · Prairie View', phone: '(979) 555-0163' },
+      { id: 'dev-5', fullName: 'Cody Sholar', firstName: 'Cody', lastName: 'Sholar', title: 'Advanced EMT', shift: null, station: 'Admin · Hempstead', phone: '(979) 555-0121' },
     ].map((p) => ({
       ...p,
-      title: null,
       role: 'crew' as const,
-      shift: null,
-      station: null,
       email: `${p.firstName.toLowerCase()}@example.com`,
-      phone: null,
       photoUrl: null,
       initials: computeInitials(p.fullName),
     }))
