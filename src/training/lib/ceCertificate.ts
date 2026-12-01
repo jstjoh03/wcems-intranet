@@ -138,8 +138,8 @@ export async function generateCeCertificate(
    *  135° gradient with the gold shimmer hairline fading in from the
    *  edges, not a flat bar with hard gold rules. jsPDF has no gradients,
    *  so both are approximated with thin interpolated strips. */
-  const headerY = 56
-  const headerH = 48
+  const headerY = 52
+  const headerH = 96
   const bandX = 60
   const bandW = W - 120
   const lerp = (a: readonly number[], b: readonly number[], t: number) =>
@@ -166,28 +166,38 @@ export async function generateCeCertificate(
   }
 
   doc.setFont('helvetica', 'normal')
-  doc.setFontSize(11)
+  doc.setFontSize(12.5)
   doc.setTextColor(...GOLD_SOFT)
-  doc.text('WALLER COUNTY EMERGENCY MEDICAL SERVICES', W / 2, headerY + 20, {
+  doc.text('WALLER COUNTY EMERGENCY MEDICAL SERVICES', W / 2, headerY + 27, {
     align: 'center',
-    charSpace: 2.4,
+    charSpace: 2.6,
   })
-  doc.setFontSize(8)
+  doc.setFontSize(8.5)
   doc.setTextColor(168, 178, 200)
-  doc.text('TRAINING AND EDUCATION', W / 2, headerY + 35, {
+  doc.text('TRAINING AND EDUCATION', W / 2, headerY + 44, {
     align: 'center',
-    charSpace: 1.6,
+    charSpace: 1.8,
   })
 
-  /* Patch */
+  /* Patch — enlarged and integrated with the band: it straddles the
+   *  band's bottom edge (the profile-card overlap move) instead of
+   *  floating small beneath it. Drawn after the shimmer so it sits on
+   *  top. */
   const logoUrl =
     input.logoUrl ??
     (typeof window !== 'undefined' ? `${window.location.origin}/wcems-patch.png` : null)
   if (logoUrl) {
     const logoB64 = await loadImageAsBase64(logoUrl)
     if (logoB64) {
-      const lSize = 64
-      doc.addImage(logoB64, 'PNG', W / 2 - lSize / 2, headerY + headerH + 14, lSize, lSize)
+      const lSize = 88
+      doc.addImage(
+        logoB64,
+        'PNG',
+        W / 2 - lSize / 2,
+        headerY + headerH - lSize / 2,
+        lSize,
+        lSize,
+      )
     }
   }
 
@@ -207,11 +217,13 @@ export async function generateCeCertificate(
     doc.circle(W / 2 + dx, titleY + 14, dotSize, 'F')
   })
 
-  /* PRESENTED TO */
+  /* THIS CERTIFIES THAT — reads as one sentence with the name and the
+   *  completion line below it (Justin, 2026-12-01: "presented to …
+   *  has successfully completed" didn't parse). */
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(10)
   doc.setTextColor(...MUTED)
-  doc.text('PRESENTED TO', W / 2, titleY + 48, { align: 'center', charSpace: 2 })
+  doc.text('THIS CERTIFIES THAT', W / 2, titleY + 48, { align: 'center', charSpace: 2 })
 
   /* Name — serif, like every display name in the portal */
   const nameY = titleY + 88

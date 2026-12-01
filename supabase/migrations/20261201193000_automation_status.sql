@@ -24,6 +24,12 @@ CREATE POLICY "automation_status admin select"
 
 -- No INSERT/UPDATE/DELETE policies: only the service role writes.
 
+-- Table-level grants: the MCP migration role's default privileges do
+-- NOT grant DML to the API roles (learned 2026-12-01 — the heartbeat
+-- upserts 403'd until these were added). RLS still filters rows.
+GRANT SELECT ON public.automation_status TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.automation_status TO service_role;
+
 -- Demo accounts read everything and write nothing (new tables must be
 -- re-guarded whenever one is added — demo_readonly_role migration).
 SELECT public.attach_demo_guards();

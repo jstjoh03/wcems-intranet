@@ -69,6 +69,13 @@ CREATE POLICY "cert_import_runs editor insert"
   ON public.cert_import_runs FOR INSERT
   WITH CHECK (public.is_pipeline_editor());
 
+-- Table-level grants: the MCP migration role's default privileges do
+-- NOT grant DML to the API roles (learned 2026-12-01 — RLS policies
+-- alone left authenticated with 403s). RLS still filters rows.
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.pipeline_dismissals TO authenticated, service_role;
+GRANT SELECT, INSERT ON public.cert_import_runs TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.cert_import_runs TO service_role;
+
 -- Demo accounts read everything and write nothing (new tables must be
 -- re-guarded whenever one is added — demo_readonly_role migration).
 SELECT public.attach_demo_guards();
