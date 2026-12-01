@@ -50,6 +50,32 @@ onMounted(() => {
 const filed = computed(() => report.value?.status === 'filed')
 const isCurrent = computed(() => month.value === reports.currentMonth)
 
+/* ── Month comments — prints as ADDITIONAL NOTES on the PDF ────────
+   For the things that aren't a class (Justin, 2026-12-01: the EMS
+   conference in November). Saved on blur; frozen into the snapshot
+   when the month is filed. */
+const commentsDraft = ref('')
+const commentsSavedFlash = ref(false)
+const commentsBusy = ref(false)
+watch(report, (r) => {
+  commentsDraft.value = r?.comments ?? ''
+})
+async function saveCommentsNow() {
+  if (!report.value || filed.value || commentsBusy.value) return
+  if (commentsDraft.value.trim() === (report.value.comments ?? '').trim()) return
+  commentsBusy.value = true
+  try {
+    await reports.saveComments(month.value, commentsDraft.value)
+    report.value.comments = commentsDraft.value
+    commentsSavedFlash.value = true
+    setTimeout(() => (commentsSavedFlash.value = false), 2500)
+  } catch (e) {
+    err.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    commentsBusy.value = false
+  }
+}
+
 function fmtDay(iso: string): string {
   if (!iso) return '—'
   const d = new Date(`${iso}T00:00:00`)
@@ -161,6 +187,7 @@ async function openPdf() {
     monthLabel: monthLabel(month.value),
     rows: report.value.rows,
     summary: report.value.summary,
+    comments: commentsDraft.value,
     filedByName: report.value.filedByName,
     filedAt: report.value.filedAt,
   })
@@ -177,7 +204,7 @@ async function fileMonthNow() {
   fileArm.value = false
   busy.value = true
   try {
-    await reports.fileMonth(month.value, report.value.rows)
+    await reports.fileMonth(month.value, report.value.rows, commentsDraft.value)
     await Promise.all([load(), loadArchive()])
   } catch (e) {
     err.value = e instanceof Error ? e.message : String(e)
@@ -228,6 +255,7 @@ async function archivePdf(m: string) {
     monthLabel: monthLabel(m),
     rows: rep.rows,
     summary: rep.summary,
+    comments: rep.comments,
     filedByName: rep.filedByName,
     filedAt: rep.filedAt,
   })
@@ -396,6 +424,27 @@ async function archivePdf(m: string) {
         </button>
       </div>
     </div>
+
+    <!-- Month comments — prints as ADDITIONAL NOTES on the PDF -->
+    <section class="tr__comments">
+      <div class="tr__comments-head">
+        <span class="tr__comments-title">Report comments</span>
+        <span class="tr__addhint">
+          Anything that isn't a class — conference attendance, program notes. Prints on the PDF
+          under &ldquo;Additional notes&rdquo;.
+        </span>
+        <span v-if="commentsSavedFlash" class="tr__comments-saved">Saved</span>
+      </div>
+      <textarea
+        v-model="commentsDraft"
+        class="tr__comments-box"
+        :disabled="filed || !report"
+        rows="3"
+        placeholder="e.g. Nov 23–25 — Texas EMS Conference, Fort Worth: 6 personnel attended."
+        @blur="saveCommentsNow"
+      ></textarea>
+      <div v-if="filed" class="tr__addhint">Frozen with the filed report.</div>
+    </section>
 
     <!-- Archive -->
     <section class="tr__archive">
@@ -641,6 +690,48 @@ async function archivePdf(m: string) {
 .tr__form-actions { display: flex; gap: 8px; margin-top: 12px; }
 
 /* Archive */
+.tr__comments { margin-top: 26px; }
+.tr__comments-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 7px;
+}
+.tr__comments-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+.tr__comments-saved {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-success-500);
+}
+.tr__comments-box {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--color-ink);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  padding: 9px 12px;
+  resize: vertical;
+}
+.tr__comments-box:focus {
+  outline: none;
+  border-color: var(--color-brand-500);
+}
+.tr__comments-box:disabled {
+  background: var(--color-surface-soft);
+  color: var(--color-ink-soft);
+}
 .tr__archive { margin-top: 36px; }
 .tr__arch-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 4px; }
 .tr__arch-title {

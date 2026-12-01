@@ -44,6 +44,9 @@ export interface MonthReport {
   status: 'building' | 'filed'
   rows: ReportRow[]
   summary: ReportSummary
+  /** Month-level free text — things that aren't a class (conference
+   *  attendance, program notes); prints as ADDITIONAL NOTES. */
+  comments: string
   filedByName: string | null
   filedAt: string | null
 }
@@ -84,6 +87,9 @@ function summarize(rows: ReportRow[]): ReportSummary {
     total: rows.reduce((n, r) => n + (r.total ?? 0), 0),
   }
 }
+
+/* Dev stub: comments persist per month for the session. */
+const devComments = new Map<string, string>()
 
 const DEV_ROWS: ReportRow[] = [
   { key: 'd1', on: '2026-11-04', title: 'ACLS Renewal', inPerson: 6, virtual: null, total: 6, notes: '', source: 'auto', sessionId: 'SES-DEV1' },
@@ -211,28 +217,31 @@ export function useTrainingReports() {
     try {
       if (auth.usingDevStub) {
         const rows = await assembleMonth(month)
-        return { month, status: 'building', rows, summary: summarize(rows), filedByName: null, filedAt: null }
+        return { month, status: 'building', rows, summary: summarize(rows), comments: devComments.get(month) ?? '', filedByName: null, filedAt: null }
       }
       const { data: rep, error: rErr } = await supabase
         .from('training_monthly_reports')
-        .select('month, status, snapshot, filed_by, filed_at')
+        .select('month, status, snapshot, filed_by, filed_at, comments')
         .eq('month', month)
         .maybeSingle()
       if (rErr) throw new Error(rErr.message)
       if (rep?.status === 'filed' && rep.snapshot) {
-        const snap = rep.snapshot as { rows: ReportRow[]; summary: ReportSummary }
+        const snap = rep.snapshot as { rows: ReportRow[]; summary: ReportSummary; comments?: string }
         const names = await filedByNames([rep.filed_by])
         return {
           month,
           status: 'filed',
           rows: snap.rows ?? [],
           summary: snap.summary ?? summarize(snap.rows ?? []),
+          /* Snapshot wins — the archived report never drifts. Older
+             filings predate comments and fall back to the live column. */
+          comments: snap.comments ?? (rep.comments as string | null) ?? '',
           filedByName: rep.filed_by ? (names.get(rep.filed_by) ?? null) : null,
           filedAt: rep.filed_at ?? null,
         }
       }
       const rows = await assembleMonth(month)
-      return { month, status: 'building', rows, summary: summarize(rows), filedByName: null, filedAt: null }
+      return { month, status: 'building', rows, summary: summarize(rows), comments: (rep?.comments as string | null) ?? '', filedByName: null, filedAt: null }
     } catch (e) {
       error.value = e instanceof Error ? e.message : String(e)
       throw e
@@ -275,14 +284,28 @@ export function useTrainingReports() {
     if (e) throw new Error(e.message)
   }
 
+  /** Save the month-level comments (building months only — a filed
+   *  month's comments live frozen in its snapshot). */
+  async function saveComments(month: string, comments: string): Promise<void> {
+    if (auth.usingDevStub) {
+      devComments.set(month, comments)
+      return
+    }
+    const { error: e } = await supabase
+      .from('training_monthly_reports')
+      .upsert({ month, comments: comments.trim() || null }, { onConflict: 'month' })
+    if (e) throw new Error(e.message)
+  }
+
   /** File the month: freeze what's on screen into the snapshot. */
-  async function fileMonth(month: string, rows: ReportRow[]): Promise<void> {
+  async function fileMonth(month: string, rows: ReportRow[], comments: string): Promise<void> {
     if (auth.usingDevStub) return
     const { error: e } = await supabase.from('training_monthly_reports').upsert(
       {
         month,
         status: 'filed',
-        snapshot: { rows, summary: summarize(rows) },
+        snapshot: { rows, summary: summarize(rows), comments: comments.trim() },
+        comments: comments.trim() || null,
         filed_by: auth.appUser?.id ?? null,
         filed_at: new Date().toISOString(),
       },
@@ -347,11 +370,18 @@ export function useTrainingReports() {
       .order('month', { ascending: false })
     if (e) throw new Error(e.message)
     const hits: { month: string; row: ReportRow }[] = []
-    for (const r of (data ?? []) as { month: string; snapshot: { rows?: ReportRow[] } | null }[]) {
+    for (const r of (data ?? []) as { month: string; snapshot: { rows?: ReportRow[]; comments?: string } | null }[]) {
       for (const row of r.snapshot?.rows ?? []) {
         if (row.title.toLowerCase().includes(needle) || (row.notes ?? '').toLowerCase().includes(needle)) {
           hits.push({ month: r.month, row })
         }
+      }
+      const c = r.snapshot?.comments ?? ''
+      if (c.toLowerCase().includes(needle)) {
+        hits.push({
+          month: r.month,
+          row: { key: `c-${r.month}`, on: '', title: 'Report comments', inPerson: null, virtual: null, total: null, notes: c, source: 'manual' },
+        })
       }
     }
     return hits
@@ -366,6 +396,7 @@ export function useTrainingReports() {
     summarize,
     saveEntry,
     removeEntry,
+    saveComments,
     fileMonth,
     reopenMonth,
     loadArchive,

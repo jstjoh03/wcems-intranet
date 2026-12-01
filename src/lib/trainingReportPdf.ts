@@ -55,6 +55,9 @@ export interface TrainingReportPdfInput {
   monthLabel: string
   rows: ReportRow[]
   summary: ReportSummary
+  /** Month-level free text — conference attendance, program notes;
+   *  prints under ADDITIONAL NOTES after the summary box. */
+  comments?: string | null
   filedByName: string | null
   filedAt: string | null
 }
@@ -235,6 +238,34 @@ export async function generateTrainingReportPdf(input: TrainingReportPdfInput): 
     doc.text(label, cx, y + 48, { charSpace: 0.6 })
   })
   y += boxH
+
+  /* ADDITIONAL NOTES — the month-level comments: things that aren't a
+   *  class (conference attendance, program notes). Same block language
+   *  as the table head: small caps label, heavy rule, body text. */
+  const comments = (input.comments ?? '').trim()
+  if (comments) {
+    doc.setFontSize(8.5)
+    const noteLines = doc.splitTextToSize(pdfSafe(comments), W - MARGIN * 2) as string[]
+    needRoom(34 + noteLines.length * 11)
+    y += 22
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(7)
+    doc.setTextColor(...INK_SOFT)
+    doc.text('ADDITIONAL NOTES', MARGIN, y, { charSpace: 0.6 })
+    y += 5
+    doc.setDrawColor(...BLACK)
+    doc.setLineWidth(0.8)
+    doc.line(MARGIN, y, W - MARGIN, y)
+    y += 13
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(8.5)
+    doc.setTextColor(...INK)
+    for (const ln of noteLines) {
+      needRoom(12)
+      doc.text(ln, MARGIN, y)
+      y += 11
+    }
+  }
 
   pageFooter()
   return doc
