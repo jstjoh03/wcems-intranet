@@ -595,7 +595,7 @@ const STATUS_FILTERS = ['all', 'pending', 'ordered', 'received', 'notified', 'de
             </div>
           </div>
         </div>
-        <p class="uad__hint">New hires onboard automatically from the roster each hour (full-time $250 / part-time $150). Balance adjustments are recorded in the ledger.</p>
+        <p class="uad__hint">Annual allowance: full-time $250 / part-time $150. Balance adjustments are recorded in the ledger.</p>
       </template>
 
       <!-- ── APPROVED ITEMS ─────────────────────────────────────────── -->
@@ -646,7 +646,6 @@ const STATUS_FILTERS = ['all', 'pending', 'ordered', 'received', 'notified', 'de
             </div>
           </div>
         </div>
-        <p class="uad__hint">The Chief and Justin also get one-click Approve / Deny emails for each request — the first decision wins.</p>
       </template>
     </template>
   </div>

@@ -272,8 +272,8 @@ async function sendItemRequest() {
           <h2 class="ush__section-title">Ask for an item to be added</h2>
         </div>
         <p class="ush__hint">
-          Want a jacket or other item on the approved list? Send it up — the Chief gets a one-click
-          approval email, and if she approves it the item shows up here automatically.
+          Want a jacket or other item on the approved list? Send it up for approval — if it's
+          approved, it shows up here automatically.
         </p>
         <div v-if="reqSent" class="ush__req-sent">
           <CheckCircle2 :size="16" /> Request sent — you'll get a notification when it's decided.
