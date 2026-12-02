@@ -36,10 +36,25 @@ function json(body: unknown, status = 200): Response {
   })
 }
 
+/* content values regularly hold the other quote char ("GALLS Men's …"),
+   so each alternative matches to ITS OWN closing quote, never [^"']. */
 function meta(html: string, prop: string): string | null {
-  const re = new RegExp(`<meta[^>]+(?:property|name)=["']${prop}["'][^>]+content=["']([^"']*)["']`, 'i')
-  const alt = new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']${prop}["']`, 'i')
-  return html.match(re)?.[1] ?? html.match(alt)?.[1] ?? null
+  const re = new RegExp(`<meta[^>]+(?:property|name)=["']${prop}["'][^>]+content=(?:"([^"]*)"|'([^']*)')`, 'i')
+  const alt = new RegExp(`<meta[^>]+content=(?:"([^"]*)"|'([^']*)')[^>]+(?:property|name)=["']${prop}["']`, 'i')
+  const m = html.match(re) ?? html.match(alt)
+  const v = m?.[1] ?? m?.[2] ?? null
+  return v ? decodeEntities(v) : null
+}
+
+function decodeEntities(s: string): string {
+  return s
+    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n: string) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
 }
 
 function findPrice(html: string): number | null {
