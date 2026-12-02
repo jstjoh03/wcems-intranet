@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { RouterLink } from 'vue-router'
-import { ShoppingBag, Receipt, Clock, Shield, ExternalLink } from 'lucide-vue-next'
+import { ShoppingBag, Receipt, Clock, Shield, ExternalLink, Check } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useUniforms, fmtMoney, fmtOrderDate } from '@/composables/useUniforms'
 
@@ -87,6 +87,27 @@ const STATUS_LABELS: Record<string, string> = {
           <span class="unh__tile-sub">Orders · employees · approved list</span>
         </RouterLink>
       </nav>
+
+      <!-- What the allowance covers -->
+      <section class="unh__section">
+        <div class="unh__section-hd">
+          <h2 class="unh__section-title">What your allowance covers</h2>
+        </div>
+        <p class="unh__covers-intro">
+          Your annual allowance is for duty gear you can wear in the field:
+        </p>
+        <ul class="unh__covers">
+          <li class="unh__covers-item"><Check :size="14" class="unh__covers-check" /> Boots</li>
+          <li class="unh__covers-item"><Check :size="14" class="unh__covers-check" /> Pants — navy or black</li>
+          <li class="unh__covers-item"><Check :size="14" class="unh__covers-check" /> Black belts</li>
+          <li class="unh__covers-item"><Check :size="14" class="unh__covers-check" /> Jackets from the approved list</li>
+        </ul>
+        <p class="unh__covers-note">
+          Think something else fits the criteria?
+          <RouterLink to="/uniforms/request" class="unh__footnote-link">Paste the product link on the shop page</RouterLink>
+          and submit it for approval. Hoodies, shorts, and items in colors outside the uniform policy won't be approved.
+        </p>
+      </section>
 
       <!-- Approved jackets -->
       <section class="unh__section">
@@ -183,6 +204,12 @@ const STATUS_LABELS: Record<string, string> = {
 .unh__seeall { font-size: 12px; font-weight: 600; color: var(--color-ink-soft); text-decoration: none; }
 .unh__seeall:hover { color: var(--color-ink); }
 .unh__empty { padding: 20px 0; font-size: 13px; color: var(--color-muted); }
+
+.unh__covers-intro { margin: 10px 0 8px; font-size: 13px; color: var(--color-ink-soft); }
+.unh__covers { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 18px; }
+.unh__covers-item { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--color-ink); padding: 3px 0; }
+.unh__covers-check { color: #1d6b3a; flex-shrink: 0; }
+.unh__covers-note { margin: 12px 0 0; font-size: 12px; color: var(--color-muted); }
 
 .unh__jackets { display: flex; flex-direction: column; }
 .unh__jacket {
