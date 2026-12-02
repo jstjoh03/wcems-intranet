@@ -2,6 +2,7 @@ import { computed } from 'vue'
 import { usePipeline } from '@/composables/usePipeline'
 import { useFtep } from '@/composables/useFtep'
 import { useFtepRecommendations } from '@/composables/useFtepRecommendations'
+import { useMegacodeRuns } from '@/composables/useMegacodeRuns'
 import {
   activeTransitionFor,
   isEmtBasic,
@@ -287,14 +288,17 @@ export function useClinical() {
   function gateStatsFor(p: PipelinePerson) {
     const ftep = useFtep()
     const recs = useFtepRecommendations()
+    const mega = useMegacodeRuns()
     void recs.load() /* idempotent — counts fill in reactively */
+    void mega.load()
     const track = ftepTrackFor(p)
     if (!track) return {}
     const activeT = activeTransitionFor(p.record)
     const recLetters = activeT ? recs.countFor(p.userId, activeT) : 0
+    const megacodePasses = activeT ? mega.passCountFor(p.userId, activeT) : 0
     if (track.key === 'legacy')
-      return { callEvals: ftep.icrCount(p.userId, track.legacyPhase), recLetters }
-    if (!track.dorTracked) return {}
+      return { callEvals: ftep.icrCount(p.userId, track.legacyPhase), recLetters, megacodePasses }
+    if (!track.dorTracked) return { megacodePasses }
 
     const t = activeTransitionFor(p.record)
     const window = track.dorWindow
@@ -336,6 +340,7 @@ export function useClinical() {
       dorCount: finalFour.length,
       dorWindow: window,
       recLetters,
+      megacodePasses,
     }
   }
 

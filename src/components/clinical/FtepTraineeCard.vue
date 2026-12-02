@@ -10,10 +10,10 @@ import { useFtep } from '@/composables/useFtep'
 import { usePipeline } from '@/composables/usePipeline'
 import { todayCentralIso } from '@/composables/useSchedule'
 import { useFtepDayOverrides } from '@/composables/useFtepDayOverrides'
-import { useAuthStore } from '@/stores/auth'
 import {
   activeTransitionFor,
   gateItemsFor,
+  GATE_SECTIONS,
   icrRequirementPhrase,
   petitionItemsFor,
   TRANSITIONS,
@@ -153,23 +153,33 @@ function fmt(iso: string | null): string {
   return new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
+/** Whole-track day totals (standard path), not per-phase — the phase
+ *  splits confused everyone (Justin, 2026-12-02): the headline is
+ *  "days ridden of the standard path", min/max ride underneath. */
+const trackTotals = computed(() => {
+  const keys = Object.keys(standards.value)
+  if (!keys.length) return null
+  let std = 0, min = 0, max = 0
+  for (const k of keys) {
+    const s = standards.value[k]!
+    std += s.std
+    min += s.min
+    max += s.max
+  }
+  return { std, min, max }
+})
+
 const daysCell = computed(() => {
   const tl = props.timeline
-  const cur = currentPhase.value
   if (!tl || tl.unanchored)
     return { v: '—', sub: "phase not anchored — days can't count", warn: true }
-  if (!cur) {
-    if (allComplete.value) {
-      const total = tl.phases.reduce((a, p) => a + p.actual, 0)
-      return { v: String(total), sub: 'program days · from the schedule', warn: false }
-    }
-    return { v: '—', sub: 'no phase in progress', warn: true }
-  }
-  const std = cur.standard
+  const total = tl.phases.reduce((a, p) => a + p.actual, 0)
+  const t = trackTotals.value
+  if (!t) return { v: String(total), sub: 'program days · from the schedule', warn: false }
   const src = tl.impliedStart ? 'since enrollment — set phase dates to refine' : 'from the schedule'
   return {
-    v: std ? `${cur.actual} of ${std.std}` : String(cur.actual),
-    sub: std ? `min ${std.min} · max ${std.max} · ${src}` : src,
+    v: `${total} of ${t.std}`,
+    sub: `min ${t.min} · max ${t.max} · ${src}`,
     warn: false,
   }
 })
@@ -212,11 +222,10 @@ const petItems = computed(() =>
    nobody has to go hunting — Justin, 2026-11-16). Computed gates keep
    self-completing; these handle the manual ones. ─────────────────── */
 const pipeline = usePipeline()
-const auth = useAuthStore()
 const activeTransition = computed(() => activeTransitionFor(props.person.record))
-/** This step takes recommendation letters (the in-charge credential). */
+/** This step takes Final Release Recommendation signatures. */
 const recLettersApply = computed(
-  () => !!activeTransition.value && TRANSITIONS[activeTransition.value].gates.some((g) => g.key === 'rec_letters'),
+  () => !!activeTransition.value && TRANSITIONS[activeTransition.value].petitionChain.length > 0,
 )
 const gateError = ref<string | null>(null)
 
@@ -250,22 +259,26 @@ async function setGateValue(item: GateItem, value: string) {
   }
 }
 
-async function togglePetition(p: GateItem) {
-  if (!props.canEdit || !activeTransition.value) return
-  gateError.value = null
-  try {
-    if (p.status === 'complete') {
-      await pipeline.clearGate(props.person.record.id, activeTransition.value, p.key)
-    } else {
-      await pipeline.setGate(
-        props.person.record.id, activeTransition.value, p.key, 'complete',
-        auth.appUser?.fullName ?? null,
-      )
-    }
-  } catch (err) {
-    gateError.value = (err as Error).message
-  }
+/* Signature slots complete themselves from submitted Final Release
+   Recommendation forms (useClinicalAutoWires) — an incomplete chip
+   links to the form instead of asking anyone to "tap to sign"
+   (Justin, 2026-12-02: nobody knew where it wanted them to sign). */
+function openRecommendationForm() {
+  router.push(`/clinical/ftep/recommend/${props.person.userId}`)
 }
+
+/** Gate rows grouped by the printed checklist's A/B/C sections. */
+const gateSections = computed(() => {
+  const items = gateItems.value
+  const out = GATE_SECTIONS.map((s) => ({
+    key: s.key as string,
+    label: s.label,
+    items: items.filter((i) => i.section === s.key),
+  })).filter((s) => s.items.length > 0)
+  const untagged = items.filter((i) => !i.section)
+  if (untagged.length) out.push({ key: 'other', label: '', items: untagged })
+  return out
+})
 const gatesCell = computed(() => {
   const items = gateItems.value
   const done = items.filter((i) => i.status === 'complete' || i.status === 'na')
@@ -294,10 +307,12 @@ function shortGate(label: string): string {
     .replace('Operative IQ access', 'OpIQ')
 }
 
-/** Eligible-to-test (Guide v1.2 §4/§8): the earliest date the trainee
- *  may test — minimum-day pace on their real schedule, never before
- *  the track's calendar floor. The standard-pace PLAN date rides in
- *  the subtext; blowing the calendar cap warns (Clinical review). */
+/** Eligible-to-test (Guide v1.2 §4/§8): the HEADLINE is the
+ *  standard-path date — where testing lands if the trainee rides the
+ *  published standard day counts on their real schedule. The
+ *  minimum-pace (earliest-possible) date rides in the smaller subtext
+ *  (Justin, 2026-12-02). Never before the track's calendar floor;
+ *  blowing the calendar cap warns (Clinical review). */
 const eligibleCell = computed(() => {
   const tl = props.timeline
   const toLabel = TRANSITIONS[tl?.transition ?? 'P1C_P1']?.toLabel ?? ''
@@ -322,15 +337,15 @@ const eligibleCell = computed(() => {
   if (isFinal) {
     const rem = Math.max(0, (cur?.standard?.std ?? 0) - (cur?.actual ?? 0))
     return {
-      v: fmt(tl.estTestMin),
-      sub: `Final Eval ${rem} day${rem === 1 ? '' : 's'} → ${toLabel} ~${fmt(tl.estTestStd)}${capBit}`,
+      v: fmt(tl.estTestStd),
+      sub: `Final Eval ${rem} day${rem === 1 ? '' : 's'} left · minimum ${fmt(tl.estTestMin)}${capBit}`,
       warn: overCap,
       ok: false,
     }
   }
   return {
-    v: fmt(tl.estTestMin),
-    sub: `earliest per Guide · plan ≈ ${fmt(tl.estTestStd)}${capBit}`,
+    v: fmt(tl.estTestStd),
+    sub: `standard path · minimum ${fmt(tl.estTestMin)}${capBit}`,
     warn: overCap,
     ok: false,
   }
@@ -643,37 +658,44 @@ const menuOpen = ref(false)
       <ClinicalMessageThread :record-id="person.record.id" :trainee-user-id="person.userId" />
     </div>
 
-    <!-- Advancement gates — full checklist, checkable in place -->
+    <!-- Credentialing checklist — the ONE working list (the credential
+         file mirrors it read-only). Grouped by the printed checklist's
+         A/B/C sections; automated rows verify themselves. -->
     <div v-if="openBlock === 'needs'" class="tc__block" @click.stop>
       <div class="tc__needs-hd">
-        Advancement gates<template v-if="activeTransition"> — {{ TRANSITIONS[activeTransition].label }}</template>
-        <span v-if="canEdit" class="tc__needs-sub">tap the circle to check off · counts &amp; dates self-complete</span>
+        Credentialing checklist<template v-if="activeTransition"> — {{ TRANSITIONS[activeTransition].label }}</template>
+        <span v-if="canEdit" class="tc__needs-sub">this is the working list — exams, mega codes, counts, averages and signatures check themselves; tap the circle for the paper-only items</span>
       </div>
       <p v-if="gateError" class="tc__gate-err">{{ gateError }}</p>
       <template v-if="gateItems.length">
-        <PipelineGateRow
-          v-for="i in gateItems"
-          :key="i.key"
-          :item="i"
-          :editable="canEdit"
-          @cycle="cycleGate(i)"
-          @set-value="(v: string) => setGateValue(i, v)"
-        />
-        <div v-if="petItems.length" class="tc__pets">
-          <button
-            v-for="p in petItems"
-            :key="p.key"
-            type="button"
-            class="tc__pet"
-            :class="{ 'tc__pet--ok': p.status === 'complete' }"
-            :disabled="!canEdit"
-            :title="canEdit ? (p.status === 'complete' ? 'Tap to clear this signature' : 'Tap to sign as yourself') : undefined"
-            @click="togglePetition(p)"
-          >
-            <span class="tc__pet-role">{{ p.label }}</span>
-            <span class="tc__pet-state">{{ p.status === 'complete' ? `✓ ${p.value || 'Signed'}` : '— needs signature' }}</span>
-          </button>
-        </div>
+        <template v-for="sec in gateSections" :key="sec.key">
+          <div v-if="sec.label" class="tc__sec">{{ sec.label }}</div>
+          <PipelineGateRow
+            v-for="i in sec.items"
+            :key="i.key"
+            :item="i"
+            :editable="canEdit"
+            @cycle="cycleGate(i)"
+            @set-value="(v: string) => setGateValue(i, v)"
+          />
+          <!-- The release-recommendation signatures live in section A -->
+          <div v-if="sec.key === 'verify' && petItems.length" class="tc__pets">
+            <span class="tc__pets-lbl">Final Release Recommendation — signed by</span>
+            <component
+              :is="canEdit && p.status !== 'complete' ? 'button' : 'span'"
+              v-for="p in petItems"
+              :key="p.key"
+              type="button"
+              class="tc__pet"
+              :class="{ 'tc__pet--ok': p.status === 'complete' }"
+              :title="canEdit && p.status !== 'complete' ? 'Open the Final Release Recommendation form' : undefined"
+              @click="canEdit && p.status !== 'complete' ? openRecommendationForm() : undefined"
+            >
+              <span class="tc__pet-role">{{ p.label }}</span>
+              <span class="tc__pet-state">{{ p.status === 'complete' ? `✓ ${p.value || 'Form on file'}` : (canEdit ? 'open the form →' : 'awaiting form') }}</span>
+            </component>
+          </div>
+        </template>
         <div v-if="!gatesCell.open.length && petItems.every((x) => x.status === 'complete')" class="tc__needs-row tc__needs-row--done">
           <Check :size="13" :stroke-width="2.5" /> All tracked requirements complete.
         </div>
@@ -878,7 +900,17 @@ const menuOpen = ref(false)
   text-transform: none; color: var(--color-muted-soft); margin-top: 1px;
 }
 .tc__gate-err { font-size: 12px; color: oklch(0.5 0.16 30); margin: 2px 0 6px; }
-.tc__pets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.tc__sec {
+  font-size: 10px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--color-brand-700); margin: 10px 0 2px;
+  padding-top: 6px; border-top: 1px solid var(--color-line-soft);
+}
+.tc__sec:first-of-type { margin-top: 4px; border-top: 0; padding-top: 0; }
+.tc__pets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
+.tc__pets-lbl {
+  flex-basis: 100%; font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em;
+  color: var(--color-muted);
+}
 .tc__pet {
   display: inline-flex; flex-direction: column; align-items: flex-start; gap: 1px;
   font-family: var(--font-sans); font-size: 11.5px;

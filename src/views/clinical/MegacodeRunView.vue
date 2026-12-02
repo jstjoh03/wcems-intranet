@@ -104,15 +104,27 @@ async function save() {
     })
     if (rErr) throw new Error(rErr.message)
 
-    /* A pass checks the mega-code gate on the active transition (when
-       that transition carries one). */
+    /* A pass advances the mega-code gate on the active transition.
+       The P1→P2 checklist (2026-12-02) requires TWO in-charge passes,
+       so the gate only completes at the target count; a first pass
+       records "1 of 2 passed" and stays pending. */
     if (passed && transition && TRANSITIONS[transition].gates.some((g) => g.key === 'mega_code')) {
+      const target = transition === 'P1_P2' ? 2 : 1
+      const { count } = await supabase
+        .from('megacode_runs')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', candidate.value.userId)
+        .eq('transition', transition)
+        .eq('passed', true)
+      const passes = count ?? 1
       await pipeline.setGate(
         candidate.value.record.id,
         transition,
         'mega_code',
-        'complete',
-        `${score.value.points} pts · scenario ${scenario.value.no}`,
+        passes >= target ? 'complete' : 'pending',
+        target > 1
+          ? `${Math.min(passes, target)} of ${target} passed`
+          : `${score.value.points} pts · scenario ${scenario.value.no}`,
       )
     }
 

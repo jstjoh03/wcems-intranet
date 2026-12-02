@@ -9,8 +9,7 @@ import { useExams, type ExamAssignment } from '@/composables/useExams'
 import { useAuthStore } from '@/stores/auth'
 import { useExamCertAutoFile } from '@/composables/useExamCertAutoFile'
 import { useClinicalAutoWires } from '@/composables/useClinicalAutoWires'
-import { CREDENTIALING_CHECKLISTS } from '@/constants/credentialingChecklist'
-import { activeTransitionFor } from '@/constants/pipelineGates'
+import { activeTransitionFor, CHECKLIST_TRANSITIONS } from '@/constants/pipelineGates'
 import { supabase } from '@/lib/supabase'
 import { generateCompletedExamPdf } from '@/lib/examPrintPdf'
 import type { PipelinePerson } from '@/types'
@@ -160,7 +159,7 @@ const checklistPeople = computed<PipelinePerson[]>(() => {
     const p = clinicalPeople.value.find((x) => x.userId === a.userId)
     if (!p) continue
     const t = activeTransitionFor(p.record)
-    if (t && CREDENTIALING_CHECKLISTS[t]) out.push(p)
+    if (t && CHECKLIST_TRANSITIONS.has(t)) out.push(p)
   }
   return out
 })

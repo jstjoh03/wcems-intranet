@@ -19,7 +19,24 @@ import type {
  * read as policy, not data entry.
  */
 
-export type PetitionRole = 'FTO' | 'Supervisor' | 'CDO' | 'Asst Chief'
+/** One signature slot on the Final Release Recommendation chain.
+ *  Any of `keys`' stored rows satisfies it ("FTO or Supervisor" on the
+ *  EC and P2 checklists); rows are written automatically when the
+ *  in-portal Final Release Recommendation form is submitted with the
+ *  matching role. */
+export interface PetitionDef {
+  label: string
+  keys: string[]
+}
+
+/** The printed credentialing checklists' three sections (2026-12-02):
+ *  A — verify before scheduling the test · B — test day · C — after. */
+export type GateSection = 'verify' | 'test' | 'after'
+export const GATE_SECTIONS: { key: GateSection; label: string }[] = [
+  { key: 'verify', label: 'A — Verify before scheduling the test' },
+  { key: 'test', label: 'B — Test day' },
+  { key: 'after', label: 'C — After the test' },
+]
 
 export interface GateDef {
   key: string
@@ -29,6 +46,10 @@ export interface GateDef {
   /** metric gates get a free-text value input ("3.7 / 3.5");
    *  date gates get a date picker (value = YYYY-MM-DD). */
   kind: 'metric' | 'checkoff' | 'exam' | 'date'
+  /** Credentialing-checklist section (the three PDF checklists). */
+  section?: GateSection
+  /** Listed only when the record rides the accelerated P2 path. */
+  accelOnly?: boolean
 }
 
 export interface TransitionDef {
@@ -37,18 +58,26 @@ export interface TransitionDef {
   /** Advancement target used in the "N gaps → X" pill. */
   toLabel: string
   gates: GateDef[]
-  /** Signature chain rendered as petition blocks; stored as gate rows
-   *  with key `petition_<role>`. Empty = no petition step. */
-  petitionChain: PetitionRole[]
+  /** Final Release Recommendation signature chain; stored as gate rows
+   *  with key `petition_<role>`. Empty = no signature step. */
+  petitionChain: PetitionDef[]
   /** Whether OpIQ/NarcSafe access (record date columns) belong on this
    *  transition's checklist. Held from P2 onward — never re-listed. */
   includesAccess: boolean
 }
 
-const exam = (key: string, label: string): GateDef => ({ key, label, kind: 'exam' })
-const check = (key: string, label: string, hint?: string): GateDef => ({ key, label, hint, kind: 'checkoff' })
-const metric = (key: string, label: string, hint?: string): GateDef => ({ key, label, hint, kind: 'metric' })
-const dateGate = (key: string, label: string, hint?: string): GateDef => ({ key, label, hint, kind: 'date' })
+const exam = (key: string, label: string, hint?: string, section?: GateSection): GateDef => ({ key, label, hint, kind: 'exam', section })
+const check = (key: string, label: string, hint?: string, section?: GateSection): GateDef => ({ key, label, hint, kind: 'checkoff', section })
+const metric = (key: string, label: string, hint?: string, section?: GateSection): GateDef => ({ key, label, hint, kind: 'metric', section })
+const dateGate = (key: string, label: string, hint?: string, section?: GateSection): GateDef => ({ key, label, hint, kind: 'date', section })
+
+/* The three signature slots the printed checklists require on the
+   Final Release Recommendation (Standalone) form. Submitting the
+   in-portal form writes the matching petition row automatically. */
+const SIG_FTO: PetitionDef = { label: 'Evaluating FTO', keys: ['petition_fto'] }
+const SIG_FTO_OR_SUP: PetitionDef = { label: 'FTO / Supervisor', keys: ['petition_fto', 'petition_supervisor'] }
+const SIG_CDO: PetitionDef = { label: 'CDO', keys: ['petition_cdo'] }
+const SIG_ASST_CHIEF: PetitionDef = { label: 'Assistant Chief', keys: ['petition_asst_chief'] }
 
 /* Credential sign-off package — the paperwork that closes a
    credentialing transition (Justin, 2026-09-01). Letters of
@@ -83,57 +112,74 @@ export const TRANSITIONS: Record<PipelineTransition, TransitionDef> = {
     petitionChain: [],
     includesAccess: false,
   },
-  /* EC → EMT (Guide v1.2 §8 — the parallel EMT-candidate track):
-     5 scored ICRs (not 10), workbook + NEOP skills validation, the EMT
-     protocol exam, and the Driver Log. No OpIQ/NarcSafe — EMT-Bs never
-     hold either. */
+  /* EC → EMT — mirrors the printed "Credentialing Checklist · EC to
+     EMT" (2026-12-02) section for section. 5 scored ICRs (not 10); no
+     mega code, no oral board. No OpIQ/NarcSafe — EMT-Bs never hold
+     either. */
   EC_EMT: {
     transition: 'EC_EMT',
     label: 'EC → EMT',
     toLabel: 'EMT',
     gates: [
-      metric('dor_avg', 'DOR average (final four)', '≥3.5, no category below 3'),
-      metric('scored_icrs', 'Scored ICRs', '5 required'),
-      check('workbook', 'EMT Candidate Phase Workbook sign-offs'),
-      check('neop_skills', 'NEOP skills validation complete'),
-      exam('protocol_exam', 'EMT protocol exam'),
-      check('driver_log', 'Driver Log filed'),
-      ...SIGNOFF_GATES(false),
+      metric('dor_avg', 'DOR advancement standard (final four)', '≥3.5, no section below 3', 'verify'),
+      metric('scored_icrs', 'Scored call evaluations (ICRs)', '5 required', 'verify'),
+      check('workbook', 'Workbook objectives signed off', 'through the partner tour / final evaluation', 'verify'),
+      check('neop_skills', 'NEOP skills validation on file', undefined, 'verify'),
+      check('chk_lexipol', 'Lexipol phase learning plans complete', 'onboarding compliance track current', 'verify'),
+      check('driver_log', 'Driver Log complete and filed', undefined, 'verify'),
+      check('cert_verified', 'TDSHS EMT certification & BLS card verified', undefined, 'verify'),
+      exam('protocol_exam', 'EMT protocol exam', '85% to pass · certificate auto-files', 'test'),
+      dateGate('credential_effective', 'Credential & effective date recorded', 'authorizations update in the portal', 'after'),
+      check('badge_issued', 'New ID badge issued', 'shows the updated credential', 'after'),
+      check('form_filed', 'Training packet filed in the clinical file', 'checklist · release form · exam + certificate · Driver Log · DOR/ICR record', 'after'),
     ],
-    petitionChain: ['FTO', 'Supervisor', 'CDO', 'Asst Chief'],
+    petitionChain: [SIG_FTO_OR_SUP, SIG_CDO, SIG_ASST_CHIEF],
     includesAccess: false,
   },
+  /* P1C → P1 — mirrors the printed "Credentialing Checklist · P1C to
+     P1" (2026-12-02). No workbook gate and no oral board — the printed
+     checklist carries neither. */
   P1C_P1: {
     transition: 'P1C_P1',
     label: 'P1C → P1',
     toLabel: 'P1',
     gates: [
-      metric('dor_avg', 'DOR average (final four)', '≥3.5, no category below 3'),
-      metric('scored_icrs', 'Scored ICRs', '10 required'),
-      check('workbook', 'Workbook sign-offs'),
-      exam('protocol_exam', 'Protocol exam'),
-      exam('oral_board', 'Oral board'),
-      exam('mega_code', 'Mega code'),
-      ...SIGNOFF_GATES(false),
+      metric('dor_avg', 'DOR advancement standard (final four)', '≥3.5, no section below 3', 'verify'),
+      metric('scored_icrs', 'Scored call evaluations (ICRs)', '10 required', 'verify'),
+      check('chk_lexipol', 'Lexipol phase learning plans complete', 'onboarding compliance track current', 'verify'),
+      check('driver_log', 'Driver Log complete and filed', undefined, 'verify'),
+      exam('protocol_exam', 'P1 protocol exam', '85% to pass · certificate auto-files', 'test'),
+      exam('mega_code', 'Mega code at the P1 level', 'scored on the Megacode Evaluation form', 'test'),
+      check('chk_cs_policy', 'Controlled Substances Policy acknowledgement signed', 'copy of EMS-MED-CS-001 provided', 'test'),
+      dateGate('credential_effective', 'Credential & effective date recorded', 'authorizations update in the portal', 'after'),
+      check('badge_issued', 'New ID badge issued', 'shows the updated credential', 'after'),
+      check('form_filed', 'Training packet filed in the clinical file', 'checklist · release form · exam + certificate · megacode eval · CS acknowledgement · Driver Log · DOR/ICR record', 'after'),
     ],
-    petitionChain: ['FTO', 'Supervisor', 'CDO', 'Asst Chief'],
+    petitionChain: [SIG_FTO, SIG_CDO, SIG_ASST_CHIEF],
     includesAccess: true,
   },
+  /* P1 → P2 — mirrors the printed "Credentialing Checklist · P1 to P2"
+     (2026-12-02): TWO in-charge mega codes, open-book protocol exam,
+     no oral board, no workbook gate. OpIQ/NarcSafe are already held
+     from the P1 credential, so they are never re-listed here. The DOR
+     floor stays at the Guide's 4.0 for the in-charge standard. */
   P1_P2: {
     transition: 'P1_P2',
     label: 'P1 → P2',
     toLabel: 'P2',
     gates: [
-      metric('dor_avg', 'DOR average (final four)', '≥4.0'),
-      metric('incharge_icrs', 'In-charge ICRs'),
-      check('p2_workbook', 'P2 workbook sign-offs'),
-      exam('protocol_exam', 'Protocol exam'),
-      exam('oral_board', 'Oral board'),
-      exam('mega_code', 'Mega code'),
-      ...SIGNOFF_GATES(true),
+      metric('dor_avg', 'DOR advancement standard (final four)', '≥4.0, no section below 3', 'verify'),
+      metric('incharge_icrs', 'Scored ALS call evaluations', '10 required', 'verify'),
+      check('chk_lexipol', 'Lexipol phase learning plans complete', 'onboarding compliance track current', 'verify'),
+      { ...check('accel_forms', 'Accelerated-path enrollment forms on file', 'Enrollment Acknowledgement + Recommendation', 'verify'), accelOnly: true },
+      exam('protocol_exam', 'P2 protocol exam', 'open book: protocol book + Handtevy · 2 hr 30 min · 85%', 'test'),
+      exam('mega_code', 'Two mega codes — In-Charge role', 'scored on the Megacode Evaluation form', 'test'),
+      dateGate('credential_effective', 'Credential & effective date recorded', 'authorizations update in the portal', 'after'),
+      check('badge_issued', 'New ID badge issued', 'shows the updated credential', 'after'),
+      check('form_filed', 'Training packet filed in the clinical file', 'checklist · release form · exam + certificate · megacode evaluations · DOR/call evaluation record', 'after'),
     ],
-    petitionChain: ['Supervisor', 'CDO', 'Asst Chief'],
-    includesAccess: true,
+    petitionChain: [SIG_FTO_OR_SUP, SIG_CDO, SIG_ASST_CHIEF],
+    includesAccess: false,
   },
   /* Pre-rebuild requirement sets for people already mid-track when the
      new FTEP program landed — call evals are narrative, not numerically
@@ -315,6 +361,20 @@ export const ENROLLMENT_TRACKS: EnrollmentTrack[] = [
   },
 ]
 
+/** Transitions that surface the in-office credentialing checklist
+ *  (the mirror in the clinical file / Exams page). */
+export const CHECKLIST_TRANSITIONS = new Set<PipelineTransition>([
+  'EC_EMT', 'P1C_P1', 'P1_P2', 'P1_LEGACY', 'P1_P2_LEGACY',
+])
+
+/** Transitions whose ACTIVE gates are checked off in exactly one
+ *  place — the FTEP pipeline's trainee card (Justin, 2026-12-02).
+ *  Every other surface renders them read-only. Completed-transition
+ *  history stays editable everywhere (post-promotion paperwork). */
+export function isCardManaged(t: PipelineTransition | null): boolean {
+  return t === 'EC_EMT' || t === 'P1C_P1' || t === 'P1_P2'
+}
+
 /** Which transition a record is actively working, if any. */
 export function activeTransitionFor(r: PipelineRecord): PipelineTransition | null {
   if (r.pending) return 'NEOP'
@@ -372,6 +432,7 @@ export interface GateItem {
   label: string
   hint?: string
   kind: GateDef['kind'] | 'access' | 'petition'
+  section?: GateSection
   /** 'untracked' = defined by policy but no stored row yet (dashed). */
   status: GateStatus | 'untracked'
   value: string | null
@@ -396,6 +457,9 @@ export function hasSystemAccess(certLevel: string | null): boolean {
 export interface GateStats {
   callEvals?: number
   scoredIcrs?: number
+  /** Passed megacode runs on the active transition (megacode_runs) —
+   *  P1→P2 needs two in-charge passes, every other rung one. */
+  megacodePasses?: number
   /** Final-four DOR average over the credential-scoped window (null
    *  until the window is full) + categories below 3 inside it. */
   dorAvg?: number | null
@@ -447,7 +511,8 @@ export function gateItemsForTransition(
   const def = TRANSITIONS[transition]
   const byKey = new Map(rows.filter((g) => g.transition === transition).map((g) => [g.gateKey, g]))
 
-  const items: GateItem[] = def.gates.map((g) => {
+  const defs = def.gates.filter((g) => !g.accelOnly || r.p2Accelerated)
+  const items: GateItem[] = defs.map((g) => {
     const row = byKey.get(g.key)
     let status: GateItem['status'] = row ? row.status : 'untracked'
     /* Computed gates self-complete whether a row exists or not —
@@ -476,12 +541,24 @@ export function gateItemsForTransition(
     /* …and in-portal recommendation letters self-complete it at two. */
     if (g.key === 'rec_letters' && open && (stats?.recLetters ?? 0) >= 2) status = 'complete'
     /* Call-eval / ICR gates self-complete from the live report counts.
-       The EC track needs 5 scored ICRs; every medic rung needs 10. */
+       The EC track needs 5 scored ICRs; every medic rung needs 10 —
+       including P1→P2's `incharge_icrs` (which sat un-automated until
+       2026-12-02: "supposed to be automated but they don't update"). */
     const icrTarget = transition === 'EC_EMT' ? 5 : 10
     if (g.key === 'call_evals' && open && (stats?.callEvals ?? 0) >= 10)
       status = 'complete'
-    if (g.key === 'scored_icrs' && open && (stats?.scoredIcrs ?? 0) >= icrTarget)
+    if ((g.key === 'scored_icrs' || g.key === 'incharge_icrs') && open && (stats?.scoredIcrs ?? 0) >= icrTarget)
       status = 'complete'
+    /* Mega codes self-complete from passed runs in the portal's
+       runner: two in-charge passes for P1→P2, one everywhere else. */
+    const megaTarget = transition === 'P1_P2' ? 2 : 1
+    if (g.key === 'mega_code' && open && (stats?.megacodePasses ?? 0) >= megaTarget)
+      status = 'complete'
+    /* TDSHS cert verification (EC checklist) self-completes while an
+       unexpired license is on the record; a hand-set row still wins. */
+    if (g.key === 'cert_verified' && status === 'untracked' && r.txLicenseExpiresAt) {
+      if (r.txLicenseExpiresAt >= new Date().toISOString().slice(0, 10)) status = 'complete'
+    }
     /* The DOR average self-completes once the credential-scoped final
        four meet the floor with no category below 3 (Guide standard):
        P1C→P1 floor 3.5 · P1→P2 floor 4.0. Requires a FULL window —
@@ -500,13 +577,16 @@ export function gateItemsForTransition(
       label: g.label,
       hint: g.hint,
       kind: g.kind,
+      section: g.section,
       status,
       value:
         row?.value ??
         (g.key === 'call_evals' && stats?.callEvals != null
           ? `${stats.callEvals}/10`
-          : g.key === 'scored_icrs' && stats?.scoredIcrs != null
+          : (g.key === 'scored_icrs' || g.key === 'incharge_icrs') && stats?.scoredIcrs != null
             ? `${stats.scoredIcrs}/${icrTarget}`
+            : g.key === 'mega_code' && stats?.megacodePasses != null && megaTarget > 1
+              ? `${Math.min(stats.megacodePasses, megaTarget)} of ${megaTarget} passed`
             : g.key === 'dor_avg' && stats?.dorAvg != null
               ? (stats.dorCount ?? 0) >= (stats.dorWindow ?? 4)
                 ? `avg ${stats.dorAvg.toFixed(2)}`
@@ -515,6 +595,8 @@ export function gateItemsForTransition(
                 ? `0 of ${stats.dorWindow} DORs`
                 : g.key === 'rec_letters' && stats?.recLetters != null
                 ? `${stats.recLetters}/2`
+                : g.key === 'cert_verified' && status === 'complete' && !row
+                  ? `TDSHS exp ${r.txLicenseExpiresAt}`
                 : g.key === 'neop_skills' && !row
                   ? 'signed off in academy'
                   : null),
@@ -529,8 +611,10 @@ export function gateItemsForTransition(
     items.push(
       {
         key: 'op_iq',
-        label: 'Operative IQ access',
+        label: 'Operative IQ access issued',
+        hint: 'after the CS acknowledgement is filed',
         kind: 'access',
+        section: 'after',
         status: r.opIqAccess || r.opIqGrantedAt ? 'complete' : 'pending',
         value: r.opIqGrantedAt ?? (r.opIqAccess ? 'held' : null),
         completedAt: r.opIqGrantedAt,
@@ -538,8 +622,10 @@ export function gateItemsForTransition(
       },
       {
         key: 'narc_safe',
-        label: 'NarcSafe',
+        label: 'Narcotic safe codes issued',
+        hint: 'after the CS acknowledgement is filed',
         kind: 'access',
+        section: 'after',
         status: r.narcSafeAccess || r.narcSafeGrantedAt ? 'complete' : 'pending',
         value: r.narcSafeGrantedAt ?? (r.narcSafeAccess ? 'held' : null),
         completedAt: r.narcSafeGrantedAt,
@@ -555,13 +641,17 @@ export function petitionItemsFor(r: PipelineRecord, rows: PipelineGateProgress[]
   if (!transition) return []
   const def = TRANSITIONS[transition]
   const byKey = new Map(rows.filter((g) => g.transition === transition).map((g) => [g.gateKey, g]))
-  return def.petitionChain.map((role) => {
-    const key = `petition_${role.toLowerCase().replace(/\s+/g, '_')}`
-    const row = byKey.get(key)
+  return def.petitionChain.map((sig) => {
+    /* Any of the slot's keys satisfies it ("FTO or Supervisor"): a
+       complete row wins, else the first stored one. Rows are written
+       automatically when the in-portal Final Release Recommendation
+       form is submitted with the matching role. */
+    const rowsHere = sig.keys.map((k) => byKey.get(k)).filter((x) => !!x)
+    const row = rowsHere.find((x) => x!.status === 'complete') ?? rowsHere[0] ?? null
     return {
-      key,
-      label: role,
-      kind: 'petition',
+      key: sig.keys[0]!,
+      label: sig.label,
+      kind: 'petition' as const,
       status: row ? row.status : 'untracked',
       value: row?.value ?? null,
       completedAt: row?.completedAt ?? null,

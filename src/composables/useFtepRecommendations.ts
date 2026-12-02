@@ -12,7 +12,7 @@ import { useAuthStore } from '@/stores/auth'
  * workflow.
  */
 
-export type RecommenderRole = 'fto' | 'supervisor' | 'cdo'
+export type RecommenderRole = 'fto' | 'supervisor' | 'cdo' | 'asst_chief'
 export type RecommendationChoice = 'release' | 'extend' | 'separate'
 
 export interface FtepRecommendation {

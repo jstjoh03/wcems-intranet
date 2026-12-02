@@ -2,7 +2,7 @@ import { useSchedule, todayCentralIso, type TimeSegment } from '@/composables/us
 import { usePipeline } from '@/composables/usePipeline'
 import { useFtep } from '@/composables/useFtep'
 import { useFtepDayOverrides } from '@/composables/useFtepDayOverrides'
-import { activeTransitionFor, ftepLadderKeyFor } from '@/constants/pipelineGates'
+import { activeTransitionFor, ftepLadderKeyFor, TRANSITIONS } from '@/constants/pipelineGates'
 import {
   FTEP_PROGRAM_PHASES,
   FTEP_DAY_STANDARDS,
@@ -412,17 +412,16 @@ export async function buildFtepTimeline(
     estTestMin = ph.estMinEnd
   }
 
-  const GATE_LABELS: Record<string, string> = {
-    mega_code: 'Mega code',
-    protocol_exam: 'Protocol exam',
-    oral_board: 'Oral board',
-  }
+  /* Test-day chips track the transition's own exam gates (the printed
+     checklists differ per track: EC has no mega code, P1→P2 has two). */
   const gateRows = pipeline.gatesFor(person.record.id).filter((g) => g.transition === transition)
-  const gates: FtepGateChip[] = Object.entries(GATE_LABELS).map(([key, label]) => ({
-    key,
-    label,
-    complete: gateRows.some((g) => g.gateKey === key && g.status === 'complete'),
-  }))
+  const gates: FtepGateChip[] = TRANSITIONS[transition].gates
+    .filter((g) => g.kind === 'exam')
+    .map((g) => ({
+      key: g.key,
+      label: g.label,
+      complete: gateRows.some((x) => x.gateKey === g.key && x.status === 'complete'),
+    }))
 
   /* FTOs used are CREDENTIAL-scoped (Justin, 2026-10-22): once someone
      credentials as P1 and starts toward P2, only FTOs from THAT

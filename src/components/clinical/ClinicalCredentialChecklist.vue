@@ -1,109 +1,62 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { computed } from 'vue'
 import { Check } from 'lucide-vue-next'
 import { useClinical } from '@/composables/useClinical'
-import { usePipeline } from '@/composables/usePipeline'
-import { useFtoEvalRequests } from '@/composables/useFtoEvalRequests'
-import { activeTransitionFor, TRANSITIONS } from '@/constants/pipelineGates'
-import { CREDENTIALING_CHECKLISTS, type ChecklistItemDef } from '@/constants/credentialingChecklist'
+import {
+  activeTransitionFor,
+  gateItemsFor,
+  GATE_SECTIONS,
+  petitionItemsFor,
+  TRANSITIONS,
+} from '@/constants/pipelineGates'
 import type { PipelinePerson } from '@/types'
 
 /**
- * The in-office credentialing checklist for one candidate — surfaces
- * with their protocol-test assignment on the Exams page. Auto rows
- * verify themselves (gates, access flags, the FTO-eval request);
- * manual rows the CDO ticks while the employee is in the building,
- * stored as chk_* gate rows for the who/when audit trail.
+ * Read-only mirror of the credentialing checklist in the employee's
+ * clinical file. The ONE working list lives on the FTEP pipeline's
+ * trainee card (Justin, 2026-12-02: "I want only 1 place to check
+ * these things off") — this renders the exact same items, grouped by
+ * the printed checklist's A/B/C sections, and never writes.
  */
 
 const props = defineProps<{ person: PipelinePerson }>()
 const emit = defineEmits<{ megacode: [] }>()
 
-const { gatesFor } = useClinical()
-const pipeline = usePipeline()
-const evalReqs = useFtoEvalRequests()
+const { gatesFor, gateStatsFor } = useClinical()
 
 const transition = computed(() => activeTransitionFor(props.person.record))
-const items = computed(() => (transition.value ? (CREDENTIALING_CHECKLISTS[transition.value] ?? []) : []))
 
-interface RowState {
-  def: ChecklistItemDef
-  done: boolean
-  detail: string
-  toggleable: boolean
-}
+const items = computed(() => {
+  if (!transition.value) return []
+  return gateItemsFor(props.person.record, gatesFor(props.person.record.id), gateStatsFor(props.person))
+})
+const petitions = computed(() =>
+  petitionItemsFor(props.person.record, gatesFor(props.person.record.id)),
+)
 
-const rows = computed<RowState[]>(() => {
-  const t = transition.value
-  if (!t) return []
-  const gateRows = gatesFor(props.person.record.id).filter((g) => g.transition === t)
-  const byKey = new Map(gateRows.map((g) => [g.gateKey, g]))
-  return items.value.map((def) => {
-    if (def.kind === 'manual') {
-      const row = byKey.get(def.key)
-      const done = row?.status === 'complete'
-      return {
-        def,
-        done,
-        detail: done
-          ? [fmt(row?.completedAt ?? null), row?.completedByName].filter(Boolean).join(' · ')
-          : '',
-        toggleable: true,
-      }
-    }
-    switch (def.auto) {
-      case 'workbook':
-      case 'p2_workbook':
-      case 'protocol_exam':
-      case 'protocol_test':
-      case 'call_evals':
-      case 'mega_code': {
-        const row = byKey.get(def.key)
-        const done = row?.status === 'complete' || row?.status === 'na'
-        return {
-          def,
-          done,
-          detail: done ? [row?.value, fmt(row?.completedAt ?? null)].filter(Boolean).join(' · ') + ' · auto' : '',
-          toggleable: false,
-        }
-      }
-      case 'rec_letters': {
-        const row = byKey.get('rec_letters')
-        const n = row?.value?.match(/\d+/)
-        const done = row?.status === 'complete' || (!!n && parseInt(n[0]!, 10) >= 2)
-        return { def, done, detail: row?.value ? `${row.value} on file` : '', toggleable: false }
-      }
-      case 'op_iq': {
-        const done = props.person.record.opIqAccess || !!props.person.record.opIqGrantedAt
-        return {
-          def,
-          done,
-          detail: done ? (props.person.record.opIqGrantedAt ?? 'held') : '',
-          toggleable: false,
-        }
-      }
-      case 'fto_eval': {
-        const reqs = evalReqs.anyFor(props.person.userId)
-        const doneReq = reqs.find((r) => r.status === 'done')
-        const pendingReq = reqs.find((r) => r.status === 'pending')
-        return {
-          def,
-          done: !!doneReq,
-          detail: doneReq
-            ? 'submitted · auto'
-            : pendingReq
-              ? 'sent — awaiting the trainee'
-              : 'sends on pass',
-          toggleable: false,
-        }
-      }
-      default:
-        return { def, done: false, detail: '', toggleable: false }
-    }
-  })
+const sections = computed(() => {
+  const out = GATE_SECTIONS.map((s) => ({
+    key: s.key as string,
+    label: s.label,
+    items: items.value.filter((i) => i.section === s.key),
+  })).filter((s) => s.items.length > 0)
+  const untagged = items.value.filter((i) => !i.section)
+  if (untagged.length) out.push({ key: 'other', label: '', items: untagged })
+  return out
 })
 
-const doneCount = computed(() => rows.value.filter((r) => r.done).length)
+const doneCount = computed(
+  () =>
+    items.value.filter((i) => i.status === 'complete' || i.status === 'na').length +
+    petitions.value.filter((p) => p.status === 'complete').length,
+)
+const totalCount = computed(() => items.value.length + petitions.value.length)
+
+function detail(i: { status: string; value: string | null; completedAt: string | null }): string {
+  if (i.status === 'na') return 'n/a'
+  const bits = [i.value, fmt(i.completedAt)].filter(Boolean)
+  return bits.join(' · ')
+}
 
 function fmt(iso: string | null): string {
   if (!iso) return ''
@@ -112,20 +65,6 @@ function fmt(iso: string | null): string {
     day: 'numeric',
   })
 }
-
-const busy = ref<string | null>(null)
-async function toggle(r: RowState) {
-  const t = transition.value
-  if (!r.toggleable || !t || busy.value) return
-  busy.value = r.def.key
-  try {
-    if (r.done) await pipeline.clearGate(props.person.record.id, t, r.def.key)
-    else await pipeline.setGate(props.person.record.id, t, r.def.key, 'complete')
-    await pipeline.refresh()
-  } finally {
-    busy.value = null
-  }
-}
 </script>
 
 <template>
@@ -133,35 +72,45 @@ async function toggle(r: RowState) {
     <div class="cc__hd">
       <b>{{ person.fullName }}</b>
       <span class="cc__trans">{{ TRANSITIONS[transition].label }}</span>
-      <span class="cc__count">{{ doneCount }} of {{ rows.length }}</span>
+      <span class="cc__count">{{ doneCount }} of {{ totalCount }}</span>
     </div>
     <div class="cc__sub">
-      The in-office paperwork — check it off while they're in the building. The item list is per
-      transition.
+      Mirror of the credentialing checklist — check-offs happen in one place, on the FTEP
+      pipeline's trainee card.
     </div>
-    <div v-for="r in rows" :key="r.def.key" class="cc__row">
-      <button
-        type="button"
-        class="cc__tick"
-        :class="{ 'cc__tick--done': r.done, 'cc__tick--ro': !r.toggleable }"
-        :disabled="!r.toggleable || busy === r.def.key"
-        :title="r.toggleable ? (r.done ? 'Un-check' : 'Check off') : 'Verifies itself'"
-        @click="toggle(r)"
-      >
-        <Check v-if="r.done" :size="12" :stroke-width="3" />
-      </button>
-      <span class="cc__label" :class="{ 'cc__label--done': r.done }">{{ r.def.label }}</span>
-      <span class="cc__detail">
-        <button
-          v-if="r.def.action === 'megacode' && !r.done"
-          type="button"
-          class="cc__lnk"
-          @click="emit('megacode')"
-        >Open the runner</button>
-        <template v-else>{{ r.detail }}</template>
-        <span v-if="r.def.hint" class="cc__hint"> {{ r.def.hint }}</span>
-      </span>
-    </div>
+    <template v-for="sec in sections" :key="sec.key">
+      <div v-if="sec.label" class="cc__sec">{{ sec.label }}</div>
+      <div v-for="r in sec.items" :key="r.key" class="cc__row">
+        <span
+          class="cc__tick"
+          :class="{ 'cc__tick--done': r.status === 'complete' || r.status === 'na' }"
+        >
+          <Check v-if="r.status === 'complete' || r.status === 'na'" :size="12" :stroke-width="3" />
+        </span>
+        <span class="cc__label" :class="{ 'cc__label--done': r.status === 'complete' }">
+          {{ r.label }}
+          <span v-if="r.hint" class="cc__hint">{{ r.hint }}</span>
+        </span>
+        <span class="cc__detail">
+          <button
+            v-if="r.key === 'mega_code' && r.status !== 'complete'"
+            type="button"
+            class="cc__lnk"
+            @click="emit('megacode')"
+          >Open the runner</button>
+          <template v-else>{{ detail(r) }}</template>
+        </span>
+      </div>
+      <div v-if="sec.key === 'verify' && petitions.length" class="cc__row cc__row--pets">
+        <span class="cc__tick" :class="{ 'cc__tick--done': petitions.every((p) => p.status === 'complete') }">
+          <Check v-if="petitions.every((p) => p.status === 'complete')" :size="12" :stroke-width="3" />
+        </span>
+        <span class="cc__label">Final Release Recommendation signed</span>
+        <span class="cc__detail">
+          <template v-for="(p, i) in petitions" :key="p.key">{{ i > 0 ? ' · ' : '' }}{{ p.label }}: {{ p.status === 'complete' ? (p.value || '✓') : '—' }}</template>
+        </span>
+      </div>
+    </template>
   </div>
 </template>
 
@@ -182,6 +131,10 @@ async function toggle(r: RowState) {
 }
 .cc__count { margin-left: auto; font-size: 12px; font-weight: 700; color: var(--color-muted); font-variant-numeric: tabular-nums; }
 .cc__sub { font-size: 11px; color: var(--color-muted); margin: 3px 0 7px; }
+.cc__sec {
+  font-size: 10px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--color-brand-700); margin: 8px 0 2px;
+}
 .cc__row {
   display: flex; align-items: baseline; gap: 10px;
   padding: 6px 0; border-top: 1px solid var(--color-line-soft);
@@ -191,15 +144,13 @@ async function toggle(r: RowState) {
   flex-shrink: 0; width: 17px; height: 17px; border-radius: 5px;
   border: 1.5px solid var(--color-line); background: var(--color-surface);
   display: inline-flex; align-items: center; justify-content: center;
-  cursor: pointer; color: #fff; align-self: center;
+  color: #fff; align-self: center;
 }
 .cc__tick--done { background: var(--color-success-500); border-color: var(--color-success-500); }
-.cc__tick--ro { cursor: default; opacity: 0.9; }
-.cc__tick:disabled:not(.cc__tick--done) { opacity: 0.6; }
 .cc__label { color: var(--color-ink-soft); min-width: 0; }
 .cc__label--done { color: var(--color-ink); }
-.cc__detail { margin-left: auto; font-size: 11px; color: var(--color-muted); font-variant-numeric: tabular-nums; text-align: right; flex-shrink: 0; }
-.cc__hint { color: var(--color-muted-soft); }
+.cc__hint { margin-left: 5px; font-size: 10.5px; color: var(--color-muted-soft); }
+.cc__detail { margin-left: auto; font-size: 11px; color: var(--color-muted); font-variant-numeric: tabular-nums; text-align: right; flex-shrink: 0; max-width: 45%; }
 .cc__lnk {
   background: none; border: 0; padding: 0; cursor: pointer;
   font-family: var(--font-sans); color: var(--color-brand-600); font-size: 11.5px; font-weight: 650;

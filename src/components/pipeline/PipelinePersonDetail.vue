@@ -8,6 +8,7 @@ import {
   gateItemsFor,
   gateItemsForTransition,
   hasSystemAccess,
+  isCardManaged,
   petitionItemsFor,
   jurisprudenceStatus,
   requirementStatus,
@@ -58,6 +59,10 @@ const history = computed(() =>
   })),
 )
 const petitions = computed(() => petitionItemsFor(record.value, gateRows.value))
+/* The ACTIVE checklist tracks edit in exactly one place — the FTEP
+   trainee card; here they mirror read-only (Justin, 2026-12-02).
+   History stays editable: post-promotion paperwork lands here. */
+const cardManaged = computed(() => isCardManaged(transition.value))
 
 const juris = computed(() => jurisprudenceStatus(record.value))
 
@@ -153,11 +158,14 @@ function fmt(iso: string | null): string {
         </h4>
         <template v-if="items.length">
           <p v-if="gateError" class="pd__gate-err">{{ gateError }}</p>
+          <p v-if="canEdit && cardManaged" class="pd__mirror">
+            Read-only mirror — check these off on the FTEP pipeline's trainee card.
+          </p>
           <PipelineGateRow
             v-for="item in items"
             :key="item.key"
             :item="item"
-            :editable="canEdit"
+            :editable="canEdit && !cardManaged"
             @cycle="cycleGate(item)"
             @set-value="(v) => setGateValue(item, v)"
           />
@@ -291,6 +299,10 @@ function fmt(iso: string | null): string {
   font-size: 12.5px;
   color: var(--color-muted-soft);
   padding: 6px 0;
+}
+.pd__mirror {
+  font-size: 11px; color: var(--color-muted); margin: 0 0 6px;
+  font-style: italic;
 }
 .pd__pets {
   display: grid;

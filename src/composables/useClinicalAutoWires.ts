@@ -3,6 +3,7 @@ import { useClinical } from '@/composables/useClinical'
 import { useExams } from '@/composables/useExams'
 import { useSkillsDay } from '@/composables/useSkillsDay'
 import { useFtoEvalRequests } from '@/composables/useFtoEvalRequests'
+import { useFtepRecommendations } from '@/composables/useFtepRecommendations'
 import { usePipeline } from '@/composables/usePipeline'
 import { activeTransitionFor, TRANSITIONS } from '@/constants/pipelineGates'
 import type { PipelineTransition } from '@/types'
@@ -17,6 +18,11 @@ import type { PipelineTransition } from '@/types'
  *     it one-per-pass across sessions) + push/email via sched-notify.
  *  2. Skills Day sign-offs complete (a pass on every active station)
  *     → the NEOP `neop_signoffs` gate checks itself.
+ *
+ *  3. A Final Release Recommendation form on file → the matching
+ *     signature slot (petition_<role> gate row) checks itself, so the
+ *     signature chips never ask anyone to "tap to sign" something the
+ *     signed form already proves (Justin, 2026-12-02).
  *
  * The exam→protocol-gate wire lives server-side in exam_submit.
  */
@@ -39,6 +45,7 @@ export function useClinicalAutoWires() {
   const exams = useExams()
   const skills = useSkillsDay()
   const evalReqs = useFtoEvalRequests()
+  const recs = useFtepRecommendations()
   const pipeline = usePipeline()
 
   /* 1 — protocol-test pass → FTO-eval request */
@@ -107,6 +114,41 @@ export function useClinicalAutoWires() {
           gateInFlight.delete(key)
         }
       })()
+    }
+  })
+
+  /* 3 — Final Release Recommendation on file → signature slot */
+  void recs.load()
+  watchEffect(() => {
+    if (!canEdit.value || !recs.loaded.value || !pipeline.ready.value) return
+    for (const p of clinicalPeople.value) {
+      const t = activeTransitionFor(p.record)
+      if (!t || TRANSITIONS[t].petitionChain.length === 0) continue
+      for (const rec of recs.listFor(p.userId, t)) {
+        const gateKey = `petition_${rec.recommenderRole}`
+        const existing = gatesFor(p.record.id).find(
+          (g) => g.transition === t && g.gateKey === gateKey,
+        )
+        if (existing?.status === 'complete') continue
+        const key = `rec:${p.record.id}:${gateKey}`
+        if (gateInFlight.has(key)) continue
+        gateInFlight.add(key)
+        void (async () => {
+          try {
+            await pipeline.setGate(
+              p.record.id,
+              t,
+              gateKey,
+              'complete',
+              rec.recommenderName ?? 'Form on file',
+            )
+            await pipeline.refresh()
+          } catch (e) {
+            console.error('[clinical] release-rec signature auto-check failed:', e)
+            gateInFlight.delete(key)
+          }
+        })()
+      }
     }
   })
 }

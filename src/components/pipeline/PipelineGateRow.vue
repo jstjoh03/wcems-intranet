@@ -155,15 +155,18 @@ button.gate__ic:hover {
   font-size: 11px;
   color: var(--color-muted-soft);
 }
+/* Portal sans everywhere — the mono evidence values read as a
+   different product (Justin, 2026-12-02). */
 .gate__value {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
   color: var(--color-muted);
   white-space: nowrap;
 }
 .gate__input {
   width: 90px;
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 11.5px;
   padding: 3px 8px;
   border: 1px solid var(--color-line);

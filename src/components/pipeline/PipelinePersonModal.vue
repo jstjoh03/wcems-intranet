@@ -8,6 +8,7 @@ import {
   activeTransitionFor,
   badgeKeyFor,
   gateItemsFor,
+  isCardManaged,
   petitionItemsFor,
   phaseLabel,
   requirementStatus,
@@ -55,6 +56,9 @@ const def = computed(() => (transition.value ? TRANSITIONS[transition.value] : n
 const gateRows = computed(() => gatesFor(record.value.id))
 const items = computed(() => gateItemsFor(record.value, gateRows.value, gateStatsFor(props.person)))
 const petitions = computed(() => petitionItemsFor(record.value, gateRows.value))
+/* Active checklist tracks check off in ONE place — the FTEP trainee
+   card; the modal mirrors them read-only (Justin, 2026-12-02). */
+const cardManaged = computed(() => isCardManaged(transition.value))
 const allGatesDone = computed(
   () => items.value.length > 0 && items.value.every((i) => i.status === 'complete' || i.status === 'na'),
 )
@@ -341,11 +345,14 @@ async function saveForm() {
         <!-- Gates -->
         <section v-if="items.length" class="pm__section">
           <h4 class="pm__h">Credentialing gates <span v-if="def" class="pm__h-sub">{{ def.label }}</span></h4>
+          <p v-if="canEdit && cardManaged" class="pm__mirror">
+            Read-only mirror — check these off on the FTEP pipeline's trainee card.
+          </p>
           <PipelineGateRow
             v-for="item in items"
             :key="item.key"
             :item="item"
-            :editable="canEdit"
+            :editable="canEdit && !cardManaged"
             @cycle="cycleGate(item)"
             @set-value="(v) => setGateValue(item, v)"
           />
@@ -356,11 +363,11 @@ async function saveForm() {
               type="button"
               class="pm__sig"
               :class="{ 'pm__sig--ok': p.status === 'complete' }"
-              :disabled="!canEdit"
+              :disabled="!canEdit || cardManaged"
               @click="togglePetition(p)"
             >
               <span class="pm__sig-role">{{ p.label }}</span>
-              <span class="pm__sig-state">{{ p.status === 'complete' ? `✓ ${p.value || 'Signed'}` : 'Tap to sign' }}</span>
+              <span class="pm__sig-state">{{ p.status === 'complete' ? `✓ ${p.value || 'Form on file'}` : cardManaged ? 'awaiting form' : 'Tap to sign' }}</span>
             </button>
           </div>
           <button
@@ -635,6 +642,9 @@ async function saveForm() {
   letter-spacing: 0.02em;
   text-transform: none;
   color: var(--color-accent-700);
+}
+.pm__mirror {
+  font-size: 11px; color: var(--color-muted); margin: 0 0 6px; font-style: italic;
 }
 .pm__pets {
   display: grid;
