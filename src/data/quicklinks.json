@@ -18,7 +18,7 @@
   { "id": "dshs", "label": "Texas DSHS", "sub": "State licensing", "url": "https://vo.ras.dshs.state.tx.us/datamart/login.do", "iconName": "Shield", "category": "Licensure", "visibleTo": ["crew", "supervisor", "admin"], "defaultSort": 420 },
 
   { "id": "supply-portal", "label": "Supply Portal", "sub": "Station orders", "url": "https://wallercountyems.com/supplies", "iconName": "ShoppingCart", "category": "Internal", "visibleTo": ["crew", "supervisor", "admin"], "defaultSort": 510 },
-  { "id": "uniforms", "label": "Uniforms", "sub": "Orders & reimbursement", "url": "https://uniforms.wallercountyems.com", "iconName": "Shirt", "category": "Internal", "visibleTo": ["crew", "supervisor", "admin"], "defaultSort": 520 },
+  { "id": "uniforms", "label": "Uniforms", "sub": "Orders & reimbursement", "url": "https://employee.wallercountyems.com/uniforms", "iconName": "Shirt", "category": "Internal", "visibleTo": ["crew", "supervisor", "admin"], "defaultSort": 520 },
   { "id": "shoutout", "label": "Employee Shoutout", "sub": "Recognize a teammate", "url": "https://form.jotform.com/261249366820056", "iconName": "Award", "category": "Internal", "visibleTo": ["crew", "supervisor", "admin"], "defaultSort": 530 },
   { "id": "daily-summary", "label": "Daily Summary", "sub": "Supervisor end-of-shift report", "url": "https://form.jotform.com/251117115417043", "iconName": "ClipboardCheck", "category": "Internal", "visibleTo": ["supervisor", "admin"], "defaultSort": 540 }
 ]

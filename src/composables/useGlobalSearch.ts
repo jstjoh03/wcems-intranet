@@ -14,6 +14,7 @@ import {
   Contact,
   Boxes,
   CalendarDays,
+  Shirt,
   type LucideIcon,
 } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
@@ -112,6 +113,15 @@ const PAGE_ROUTES: SearchResult[] = [
     icon: Boxes,
     to: '/equipment',
     keywords: 'radio radios ipad ipads truck trucks gear check out return pickup',
+  },
+  {
+    id: 'page:uniforms',
+    title: 'Uniforms',
+    subtitle: 'Allowance, orders & reimbursement',
+    category: 'page',
+    icon: Shirt,
+    to: '/uniforms',
+    keywords: 'jacket jackets boots pants belt galls allowance reimbursement order uniform',
   },
   {
     id: 'page:insights',

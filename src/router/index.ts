@@ -445,6 +445,34 @@ const routes: RouteRecordRaw[] = [
     name: 'skills-evaluate',
     component: () => import('@/views/SkillsEvaluateView.vue'),
   },
+  /* ── Uniform program (migrated from uniforms.wallercountyems.com) ─
+     Everyone signed in sees their own account/orders via RLS;
+     /uniforms/admin is gated in-view (portal admin or uniform admin). */
+  {
+    path: '/uniforms',
+    name: 'uniforms-home',
+    component: () => import('@/views/uniforms/UniformsHomeView.vue'),
+  },
+  {
+    path: '/uniforms/request',
+    name: 'uniforms-request',
+    component: () => import('@/views/uniforms/UniformShopView.vue'),
+  },
+  {
+    path: '/uniforms/reimbursement',
+    name: 'uniforms-reimbursement',
+    component: () => import('@/views/uniforms/UniformReimbursementView.vue'),
+  },
+  {
+    path: '/uniforms/history',
+    name: 'uniforms-history',
+    component: () => import('@/views/uniforms/UniformHistoryView.vue'),
+  },
+  {
+    path: '/uniforms/admin',
+    name: 'uniforms-admin',
+    component: () => import('@/views/uniforms/UniformAdminView.vue'),
+  },
   /* ── Event equipment check-out (chain of custody) ────────────────
      In the masthead + drawer nav and the mobile dashboard strip.
      The board, check-out records, and item pages are open to everyone

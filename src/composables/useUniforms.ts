@@ -1,0 +1,376 @@
+import { ref, computed } from 'vue'
+import { supabase } from '@/lib/supabase'
+import { useAuthStore } from '@/stores/auth'
+
+/**
+ * Uniform program state (Justin, 2026-12-02) — the standalone uniforms
+ * PWA folded into the portal. Module singleton: my account + balance,
+ * the Chief's approved list, the unfurled Galls catalog behind the
+ * shop grid, my orders and my add-an-item requests.
+ *
+ * Field names stay snake_case, matching the uniform_* tables 1:1 —
+ * these shapes exist only between here and the views.
+ */
+
+export interface UniformAccount {
+  id: string
+  user_id: string | null
+  name: string
+  email: string | null
+  employee_type: 'full_time' | 'part_time'
+  annual_allowance: number
+  current_balance: number
+  is_admin: boolean
+  active: boolean
+  jacket_benefit_used_at: string | null
+}
+
+export interface UniformOrderItem {
+  id: string
+  order_id: string
+  item_name: string
+  item_url: string | null
+  size: string | null
+  qty: number
+  amount: number | null
+  final_price: number | null
+  tracking_number: string | null
+  status: string
+  denial_reason: string | null
+  is_jacket: boolean
+  jacket_benefit: boolean
+  notified_at: string | null
+  notified_by: string | null
+  delivered_at: string | null
+  delivered_by: string | null
+  delivery_method: string | null
+}
+
+export interface UniformOrder {
+  id: string
+  account_id: string
+  type: 'request' | 'reimbursement'
+  status: string
+  receipt_path: string | null
+  notes: string | null
+  denial_reason: string | null
+  balance_deducted: boolean
+  reimbursement_issued_at: string | null
+  reimbursement_issued_by: string | null
+  reimbursement_method: string | null
+  created_at: string
+  uniform_order_items: UniformOrderItem[]
+}
+
+export interface UniformApprovedItem {
+  id: string
+  name: string
+  item_url: string | null
+  price_note: string | null
+  notes: string | null
+  category: string
+  sort: number
+  active: boolean
+}
+
+export interface UniformCatalogItem {
+  id: string
+  item_url: string
+  name: string | null
+  image_url: string | null
+  price: number | null
+  order_count: number
+  active: boolean
+}
+
+export interface UniformItemRequest {
+  id: string
+  item_name: string
+  item_url: string | null
+  reason: string | null
+  status: 'pending' | 'approved' | 'denied'
+  decided_by: string | null
+  decided_at: string | null
+  created_at: string
+}
+
+export interface UnfurlResult {
+  url: string
+  name: string
+  image: string | null
+  price: number | null
+}
+
+/* ── Dev-stub data (preview without a database) ───────────────────── */
+const DEV_ACCOUNT: UniformAccount = {
+  id: 'dev-acct',
+  user_id: 'dev-user',
+  name: 'Justin St. John',
+  email: 'justin.stjohn@wallercountyems.com',
+  employee_type: 'full_time',
+  annual_allowance: 250,
+  current_balance: 161.5,
+  is_admin: true,
+  active: true,
+  jacket_benefit_used_at: null,
+}
+const DEV_APPROVED: UniformApprovedItem[] = [
+  { id: 'aj1', name: "Galls Men's Softshell Jacket", item_url: 'https://www.galls.com/galls-mens-softshell-jacket', price_note: 'about $62', notes: null, category: 'jacket', sort: 100, active: true },
+  { id: 'aj2', name: "Galls Women's Softshell Jacket", item_url: 'https://www.galls.com/galls-womens-softshell-jacket', price_note: 'about $62', notes: null, category: 'jacket', sort: 100, active: true },
+  { id: 'aj3', name: '5.11 Tactical 1/4 Zip Job Shirt 2.0', item_url: 'https://www.galls.com/5-11-tactical-1-4-zip-job-shirt-2-0', price_note: null, notes: null, category: 'jacket', sort: 100, active: true },
+  { id: 'aj4', name: 'Galls Three Season Duty Jacket', item_url: 'https://www.galls.com/galls-three-season-duty-jacket', price_note: null, notes: null, category: 'jacket', sort: 100, active: true },
+]
+const DEV_CATALOG: UniformCatalogItem[] = [
+  { id: 'c1', item_url: 'https://www.galls.com/propper-1-4-zip-long-sleeve-soft-shell-job-shirt', name: 'Propper 1/4 Zip Soft Shell Job Shirt', image_url: null, price: 77.74, order_count: 9, active: true },
+  { id: 'c2', item_url: 'https://www.galls.com/511-taclite-pro-pants', name: '5.11 Taclite Pro Pants (navy)', image_url: null, price: 54.99, order_count: 7, active: true },
+  { id: 'c3', item_url: 'https://www.galls.com/galls-g-tac-polo', name: 'Galls G-Tac Performance Polo', image_url: null, price: 32.0, order_count: 5, active: true },
+]
+const DEV_ORDERS: UniformOrder[] = [
+  {
+    id: 'o1', account_id: 'dev-acct', type: 'request', status: 'ordered', receipt_path: null,
+    notes: null, denial_reason: null, balance_deducted: false,
+    reimbursement_issued_at: null, reimbursement_issued_by: null, reimbursement_method: null,
+    created_at: '2026-11-14T16:00:00Z',
+    uniform_order_items: [
+      { id: 'i1', order_id: 'o1', item_name: 'Propper 1/4 Zip Soft Shell Job Shirt', item_url: 'https://www.galls.com/propper-1-4-zip-long-sleeve-soft-shell-job-shirt', size: 'L', qty: 1, amount: null, final_price: 77.74, tracking_number: '1Z999AA10123456784', status: 'ordered', denial_reason: null, is_jacket: false, jacket_benefit: false, notified_at: null, notified_by: null, delivered_at: null, delivered_by: null, delivery_method: null },
+    ],
+  },
+]
+
+/* ── Singleton state ──────────────────────────────────────────────── */
+const account = ref<UniformAccount | null>(null)
+const approvedItems = ref<UniformApprovedItem[]>([])
+const catalog = ref<UniformCatalogItem[]>([])
+const myOrders = ref<UniformOrder[]>([])
+const myRequests = ref<UniformItemRequest[]>([])
+const ready = ref(false)
+let loadPromise: Promise<void> | null = null
+
+const ORDER_SELECT = `
+  id, account_id, type, status, receipt_path, notes, denial_reason, balance_deducted,
+  reimbursement_issued_at, reimbursement_issued_by, reimbursement_method, created_at,
+  uniform_order_items (
+    id, order_id, item_name, item_url, size, qty, amount, final_price, tracking_number,
+    status, denial_reason, is_jacket, jacket_benefit,
+    notified_at, notified_by, delivered_at, delivered_by, delivery_method
+  )
+`
+
+async function loadShared() {
+  const [{ data: items }, { data: cat }] = await Promise.all([
+    supabase
+      .from('uniform_approved_items')
+      .select('id, name, item_url, price_note, notes, category, sort, active')
+      .eq('active', true)
+      .order('sort')
+      .order('name'),
+    supabase
+      .from('uniform_catalog_cache')
+      .select('id, item_url, name, image_url, price, order_count, active')
+      .eq('active', true)
+      .order('order_count', { ascending: false })
+      .limit(60),
+  ])
+  approvedItems.value = (items ?? []) as UniformApprovedItem[]
+  catalog.value = (cat ?? []) as UniformCatalogItem[]
+}
+
+async function loadMine() {
+  const auth = useAuthStore()
+  const uid = auth.appUser?.id
+  if (!uid) return
+  const { data: acct } = await supabase
+    .from('uniform_accounts')
+    .select('id, user_id, name, email, employee_type, annual_allowance, current_balance, is_admin, active, jacket_benefit_used_at')
+    .eq('user_id', uid)
+    .maybeSingle()
+  account.value = (acct ?? null) as UniformAccount | null
+  if (!account.value) {
+    myOrders.value = []
+    myRequests.value = []
+    return
+  }
+  const [{ data: orders }, { data: reqs }] = await Promise.all([
+    supabase
+      .from('uniform_orders')
+      .select(ORDER_SELECT)
+      .eq('account_id', account.value.id)
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('uniform_item_requests')
+      .select('id, item_name, item_url, reason, status, decided_by, decided_at, created_at')
+      .eq('account_id', account.value.id)
+      .order('created_at', { ascending: false }),
+  ])
+  myOrders.value = (orders ?? []) as unknown as UniformOrder[]
+  myRequests.value = (reqs ?? []) as UniformItemRequest[]
+}
+
+export function useUniforms() {
+  const auth = useAuthStore()
+
+  async function load(force = false) {
+    if (auth.usingDevStub) {
+      if (!ready.value) {
+        account.value = { ...DEV_ACCOUNT }
+        approvedItems.value = [...DEV_APPROVED]
+        catalog.value = [...DEV_CATALOG]
+        myOrders.value = [...DEV_ORDERS]
+        myRequests.value = []
+        ready.value = true
+      }
+      return
+    }
+    if (loadPromise && !force) return loadPromise
+    loadPromise = (async () => {
+      await Promise.all([loadShared(), loadMine()])
+      ready.value = true
+    })()
+    return loadPromise
+  }
+
+  async function refreshMine() {
+    if (auth.usingDevStub) return
+    await loadMine()
+  }
+
+  /** Submit a Galls request. Items carry name/url/size/qty/is_jacket. */
+  async function submitOrder(
+    items: Array<{ item_name: string; item_url: string | null; size: string | null; qty: number; is_jacket: boolean }>,
+    notes: string,
+  ): Promise<string | null> {
+    if (auth.usingDevStub) {
+      const o: UniformOrder = {
+        id: `dev-${Date.now()}`, account_id: 'dev-acct', type: 'request', status: 'pending',
+        receipt_path: null, notes: notes || null, denial_reason: null, balance_deducted: false,
+        reimbursement_issued_at: null, reimbursement_issued_by: null, reimbursement_method: null,
+        created_at: new Date().toISOString(),
+        uniform_order_items: items.map((it, i) => ({
+          id: `dev-i-${i}`, order_id: 'dev', status: 'pending', amount: null, final_price: null,
+          tracking_number: null, denial_reason: null, jacket_benefit: false,
+          notified_at: null, notified_by: null, delivered_at: null, delivered_by: null, delivery_method: null,
+          ...it,
+        })),
+      }
+      myOrders.value = [o, ...myOrders.value]
+      return null
+    }
+    if (!account.value) return 'No uniform account found for your login — check with admin.'
+    const { data: order, error } = await supabase
+      .from('uniform_orders')
+      .insert({ account_id: account.value.id, type: 'request', status: 'pending', notes: notes.trim() || null })
+      .select('id')
+      .single()
+    if (error || !order) return 'Could not submit the order. Try again.'
+    const { error: itemsErr } = await supabase.from('uniform_order_items').insert(
+      items.map((it) => ({
+        order_id: order.id,
+        item_name: it.item_name.trim(),
+        item_url: it.item_url?.trim() || null,
+        size: it.size?.trim() || null,
+        qty: it.qty,
+        is_jacket: it.is_jacket,
+        status: 'pending',
+      })),
+    )
+    if (itemsErr) return 'The order saved but its items did not — contact admin.'
+    await refreshMine()
+    return null
+  }
+
+  /** Submit a reimbursement: receipt file + item lines. */
+  async function submitReimbursement(
+    file: File,
+    items: Array<{ item_name: string; amount: number }>,
+    notes: string,
+  ): Promise<string | null> {
+    if (auth.usingDevStub) {
+      myOrders.value = [
+        {
+          id: `dev-${Date.now()}`, account_id: 'dev-acct', type: 'reimbursement', status: 'pending',
+          receipt_path: 'dev', notes: notes || null, denial_reason: null, balance_deducted: false,
+          reimbursement_issued_at: null, reimbursement_issued_by: null, reimbursement_method: null,
+          created_at: new Date().toISOString(),
+          uniform_order_items: items.map((it, i) => ({
+            id: `dev-r-${i}`, order_id: 'dev', item_name: it.item_name, item_url: null, size: null, qty: 1,
+            amount: it.amount, final_price: null, tracking_number: null, status: 'pending', denial_reason: null,
+            is_jacket: false, jacket_benefit: false, notified_at: null, notified_by: null,
+            delivered_at: null, delivered_by: null, delivery_method: null,
+          })),
+        },
+        ...myOrders.value,
+      ]
+      return null
+    }
+    if (!account.value) return 'No uniform account found for your login — check with admin.'
+    const ext = file.name.split('.').pop() || 'jpg'
+    const path = `${account.value.id}/${Date.now()}.${ext}`
+    const { error: upErr } = await supabase.storage.from('uniform-receipts').upload(path, file, { upsert: false })
+    if (upErr) return 'The receipt photo failed to upload. Try again.'
+    const { data: order, error } = await supabase
+      .from('uniform_orders')
+      .insert({ account_id: account.value.id, type: 'reimbursement', status: 'pending', receipt_path: path, notes: notes.trim() || null })
+      .select('id')
+      .single()
+    if (error || !order) return 'Could not submit the request. Try again.'
+    const { error: itemsErr } = await supabase.from('uniform_order_items').insert(
+      items.map((it) => ({ order_id: order.id, item_name: it.item_name.trim(), amount: it.amount, status: 'pending' })),
+    )
+    if (itemsErr) return 'The request saved but its items did not — contact admin.'
+    await refreshMine()
+    return null
+  }
+
+  /** Ask for an item to be added to the approved list. */
+  async function submitItemRequest(item_name: string, item_url: string, reason: string): Promise<string | null> {
+    if (auth.usingDevStub) {
+      myRequests.value = [
+        { id: `dev-${Date.now()}`, item_name, item_url: item_url || null, reason: reason || null, status: 'pending', decided_by: null, decided_at: null, created_at: new Date().toISOString() },
+        ...myRequests.value,
+      ]
+      return null
+    }
+    if (!account.value) return 'No uniform account found for your login — check with admin.'
+    const { error } = await supabase.from('uniform_item_requests').insert({
+      account_id: account.value.id,
+      requested_by_name: account.value.name,
+      item_name: item_name.trim(),
+      item_url: item_url.trim() || null,
+      reason: reason.trim() || null,
+    })
+    if (error) return 'Could not send the request. Try again.'
+    await refreshMine()
+    return null
+  }
+
+  /** Unfurl a Galls product link into {name, image, price}. */
+  async function unfurl(url: string): Promise<UnfurlResult | { error: string }> {
+    if (auth.usingDevStub) {
+      await new Promise((r) => setTimeout(r, 400))
+      return { url, name: 'Galls Sample Product (dev)', image: null, price: 49.99 }
+    }
+    const { data, error } = await supabase.functions.invoke('uniform-unfurl', { body: { url } })
+    if (error) return { error: 'Preview failed — check the link.' }
+    if (data?.error) return { error: String(data.error) }
+    return data as UnfurlResult
+  }
+
+  const jacketBenefitAvailable = computed(() => !!account.value && !account.value.jacket_benefit_used_at)
+  const usedAmount = computed(() =>
+    account.value ? Math.max(0, account.value.annual_allowance - account.value.current_balance) : 0,
+  )
+
+  return {
+    account, approvedItems, catalog, myOrders, myRequests, ready,
+    jacketBenefitAvailable, usedAmount,
+    load, refreshMine, submitOrder, submitReimbursement, submitItemRequest, unfurl,
+  }
+}
+
+export function fmtMoney(v: number | null | undefined): string {
+  return Number(v ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+export function fmtOrderDate(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+}

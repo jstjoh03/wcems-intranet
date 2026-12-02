@@ -1,0 +1,776 @@
+<script setup lang="ts">
+import { ref, computed, reactive, onMounted } from 'vue'
+import { RouterLink } from 'vue-router'
+import { ChevronDown, ExternalLink, Plus } from 'lucide-vue-next'
+import { supabase } from '@/lib/supabase'
+import { useAuthStore } from '@/stores/auth'
+import {
+  useUniforms, fmtMoney, fmtOrderDate,
+  type UniformOrder, type UniformOrderItem, type UniformAccount, type UniformApprovedItem,
+} from '@/composables/useUniforms'
+
+/**
+ * Uniform admin panel (ported from the legacy PWA's AdminOrders /
+ * AdminEmployees / AdminJackets, 2026-12-02). Four tabs: the orders
+ * queue, employees & balances, the approved list, and add-an-item
+ * requests. Every balance move goes through the
+ * uniform_apply_transaction RPC so the ledger and the balance can
+ * never drift apart (the legacy app wrote both from the client).
+ */
+
+const auth = useAuthStore()
+const uni = useUniforms()
+
+const denied = computed(() => uni.ready.value && !auth.isAdmin && !uni.account.value?.is_admin && !auth.usingDevStub)
+const adminName = computed(() => auth.appUser?.fullName ?? '')
+
+const tab = ref<'orders' | 'employees' | 'items' | 'requests'>('orders')
+const loading = ref(true)
+
+/* ── Admin data ───────────────────────────────────────────────────── */
+interface AdminOrder extends UniformOrder {
+  account: Pick<UniformAccount, 'id' | 'name' | 'email' | 'current_balance' | 'jacket_benefit_used_at'> | null
+}
+interface AdminRequest {
+  id: string
+  requested_by_name: string
+  item_name: string
+  item_url: string | null
+  reason: string | null
+  category: string
+  status: string
+  decided_by: string | null
+  decided_at: string | null
+  created_at: string
+}
+const orders = ref<AdminOrder[]>([])
+const accounts = ref<UniformAccount[]>([])
+const approvedAll = ref<UniformApprovedItem[]>([])
+const requests = ref<AdminRequest[]>([])
+
+const ORDER_SELECT = `
+  id, account_id, type, status, receipt_path, notes, denial_reason, balance_deducted,
+  reimbursement_issued_at, reimbursement_issued_by, reimbursement_method, created_at,
+  account:uniform_accounts (id, name, email, current_balance, jacket_benefit_used_at),
+  uniform_order_items (
+    id, order_id, item_name, item_url, size, qty, amount, final_price, tracking_number,
+    status, denial_reason, is_jacket, jacket_benefit,
+    notified_at, notified_by, delivered_at, delivered_by, delivery_method
+  )
+`
+
+async function loadAdmin() {
+  if (auth.usingDevStub) {
+    await uni.load()
+    orders.value = uni.myOrders.value.map((o) => ({
+      ...o,
+      account: { id: 'dev-acct', name: 'Justin St. John', email: null, current_balance: 161.5, jacket_benefit_used_at: null },
+    }))
+    accounts.value = uni.account.value ? [uni.account.value] : []
+    approvedAll.value = [...uni.approvedItems.value]
+    requests.value = []
+    loading.value = false
+    return
+  }
+  const [{ data: o }, { data: a }, { data: ap }, { data: rq }] = await Promise.all([
+    supabase.from('uniform_orders').select(ORDER_SELECT).order('created_at', { ascending: false }),
+    supabase
+      .from('uniform_accounts')
+      .select('id, user_id, name, email, employee_type, annual_allowance, current_balance, is_admin, active, jacket_benefit_used_at')
+      .order('name'),
+    supabase
+      .from('uniform_approved_items')
+      .select('id, name, item_url, price_note, notes, category, sort, active')
+      .order('sort')
+      .order('name'),
+    supabase
+      .from('uniform_item_requests')
+      .select('id, requested_by_name, item_name, item_url, reason, category, status, decided_by, decided_at, created_at')
+      .order('created_at', { ascending: false }),
+  ])
+  orders.value = (o ?? []) as unknown as AdminOrder[]
+  accounts.value = (a ?? []) as UniformAccount[]
+  approvedAll.value = (ap ?? []) as UniformApprovedItem[]
+  requests.value = (rq ?? []) as AdminRequest[]
+  loading.value = false
+}
+onMounted(async () => {
+  await uni.load()
+  await loadAdmin()
+})
+
+/* ── Orders tab ───────────────────────────────────────────────────── */
+const typeFilter = ref<'all' | 'request' | 'reimbursement'>('all')
+const statusFilter = ref('all')
+const currentYear = new Date().getFullYear()
+const yearFilter = ref(currentYear)
+const expandedId = ref<string | null>(null)
+const savingItem = ref<string | null>(null)
+const savingOrder = ref<string | null>(null)
+const itemEdits = reactive<Record<string, { final_price: string; tracking_number: string; jacket_benefit: boolean }>>({})
+const receiptUrls = reactive<Record<string, string | null>>({})
+
+const orderYears = computed(() => {
+  const ys = new Set(orders.value.map((x) => new Date(x.created_at).getFullYear()))
+  ys.add(currentYear)
+  return [...ys].sort((a, b) => b - a)
+})
+const filteredOrders = computed(() =>
+  orders.value
+    .filter((x) => new Date(x.created_at).getFullYear() === yearFilter.value)
+    .filter((x) => typeFilter.value === 'all' || x.type === typeFilter.value)
+    .filter((x) => statusFilter.value === 'all' || x.status === statusFilter.value),
+)
+const pendingCount = computed(() => orders.value.filter((x) => x.status === 'pending').length)
+
+const FINAL = ['delivered', 'denied', 'cancelled']
+function isFinal(i: UniformOrderItem) { return FINAL.includes(i.status) }
+function confirmedTotal(o: AdminOrder) { return o.uniform_order_items.reduce((s, i) => s + Number(i.final_price ?? 0), 0) }
+function reimbTotal(o: AdminOrder) { return o.uniform_order_items.reduce((s, i) => s + Number(i.amount ?? 0), 0) }
+function canCancel(o: AdminOrder) { return o.uniform_order_items.every((i) => i.status === 'pending') }
+
+async function toggleOrder(o: AdminOrder) {
+  if (expandedId.value === o.id) { expandedId.value = null; return }
+  expandedId.value = o.id
+  for (const i of o.uniform_order_items) {
+    if (!itemEdits[i.id]) {
+      itemEdits[i.id] = {
+        final_price: i.final_price != null ? String(i.final_price) : '',
+        tracking_number: i.tracking_number ?? '',
+        jacket_benefit: !!(i.is_jacket && !o.account?.jacket_benefit_used_at),
+      }
+    }
+  }
+  if (o.type === 'reimbursement' && o.receipt_path && receiptUrls[o.id] === undefined && !auth.usingDevStub) {
+    receiptUrls[o.id] = null
+    const { data } = await supabase.storage.from('uniform-receipts').createSignedUrl(o.receipt_path, 3600)
+    receiptUrls[o.id] = data?.signedUrl ?? null
+  }
+}
+
+/* Order status derived from its items — identical to the legacy rules. */
+async function syncOrderStatus(o: AdminOrder) {
+  const items = o.uniform_order_items
+  let s = o.status
+  const all = (st: string[]) => items.every((i) => st.includes(i.status))
+  if (items.every((i) => i.status === 'delivered')) s = 'delivered'
+  else if (all(['delivered', 'denied', 'cancelled'])) s = 'delivered'
+  else if (all(['notified', 'delivered', 'denied', 'cancelled'])) s = 'notified'
+  else if (all(['received', 'notified', 'delivered', 'denied', 'cancelled'])) s = 'received'
+  else if (items.some((i) => ['ordered', 'received', 'notified', 'delivered'].includes(i.status))) s = 'ordered'
+  else if (all(['denied', 'cancelled'])) s = 'denied'
+  if (s !== o.status) {
+    o.status = s
+    if (!auth.usingDevStub) await supabase.from('uniform_orders').update({ status: s }).eq('id', o.id)
+  }
+}
+
+async function applyTx(accountId: string, amount: number, type: 'debit' | 'credit', note: string, orderId?: string, lineItemId?: string) {
+  if (auth.usingDevStub) return true
+  const { error } = await supabase.rpc('uniform_apply_transaction', {
+    p_account_id: accountId, p_amount: amount, p_type: type, p_note: note,
+    p_order_id: orderId ?? null, p_line_item_id: lineItemId ?? null,
+  })
+  return !error
+}
+
+async function markOrdered(o: AdminOrder, i: UniformOrderItem) {
+  const edit = itemEdits[i.id]
+  const price = parseFloat(edit.final_price)
+  if (!edit.final_price || !Number.isFinite(price) || price <= 0) {
+    window.alert('Enter the final price before marking as ordered.')
+    return
+  }
+  savingItem.value = i.id
+  try {
+    const useBenefit = !!(edit.jacket_benefit && i.is_jacket && !o.account?.jacket_benefit_used_at)
+    const deduct = useBenefit ? Math.round((price / 2) * 100) / 100 : price
+    if (!auth.usingDevStub) {
+      const { error } = await supabase
+        .from('uniform_order_items')
+        .update({ status: 'ordered', final_price: price, tracking_number: edit.tracking_number || null, jacket_benefit: useBenefit })
+        .eq('id', i.id)
+      if (error) throw error
+      const note = useBenefit
+        ? `Galls order — ${i.item_name} (first jacket: company covered $${(price - deduct).toFixed(2)} of $${price.toFixed(2)})`
+        : `Galls order — ${i.item_name}`
+      if (!(await applyTx(o.account_id, deduct, 'debit', note, o.id, i.id))) throw new Error('tx failed')
+      if (useBenefit) {
+        const usedAt = new Date().toISOString()
+        await supabase.from('uniform_accounts').update({ jacket_benefit_used_at: usedAt }).eq('id', o.account_id)
+        if (o.account) o.account.jacket_benefit_used_at = usedAt
+      }
+    }
+    Object.assign(i, { status: 'ordered', final_price: price, tracking_number: edit.tracking_number || null, jacket_benefit: useBenefit })
+    if (o.account) o.account.current_balance = Number(o.account.current_balance) - deduct
+    await syncOrderStatus(o)
+  } catch {
+    window.alert('Failed to save — nothing was deducted twice; reload and check the ledger.')
+  } finally {
+    savingItem.value = null
+  }
+}
+
+async function markReceived(o: AdminOrder, i: UniformOrderItem) {
+  savingItem.value = i.id
+  const edit = itemEdits[i.id]
+  const patch: Record<string, unknown> = { status: 'received' }
+  if (edit.tracking_number) patch.tracking_number = edit.tracking_number
+  if (!auth.usingDevStub) await supabase.from('uniform_order_items').update(patch).eq('id', i.id)
+  Object.assign(i, patch)
+  await syncOrderStatus(o)
+  savingItem.value = null
+}
+
+/* Prompt-based steps (notified / delivered / issued / deny) keep the
+   legacy record fields but use window.prompt — lighter than modals. */
+async function markNotified(o: AdminOrder, i: UniformOrderItem) {
+  const who = window.prompt(`Who was notified that "${i.item_name}" is ready?`, '')
+  if (!who?.trim()) return
+  const now = new Date().toISOString()
+  if (!auth.usingDevStub)
+    await supabase.from('uniform_order_items').update({ status: 'notified', notified_at: now, notified_by: who.trim() }).eq('id', i.id)
+  Object.assign(i, { status: 'notified', notified_at: now, notified_by: who.trim() })
+  await syncOrderStatus(o)
+}
+async function markDelivered(o: AdminOrder, i: UniformOrderItem) {
+  const method = window.confirm(`Mark "${i.item_name}" delivered.\n\nOK = picked up by employee · Cancel = delivered to employee`)
+    ? 'picked_up' : 'delivered_to_employee'
+  const now = new Date().toISOString()
+  if (!auth.usingDevStub)
+    await supabase.from('uniform_order_items')
+      .update({ status: 'delivered', delivered_at: now, delivered_by: adminName.value || 'Admin', delivery_method: method })
+      .eq('id', i.id)
+  Object.assign(i, { status: 'delivered', delivered_at: now, delivered_by: adminName.value || 'Admin', delivery_method: method })
+  await syncOrderStatus(o)
+}
+async function denyItem(o: AdminOrder, i: UniformOrderItem) {
+  const reason = window.prompt(`Deny "${i.item_name}" — reason (optional):`, '')
+  if (reason === null) return
+  if (!auth.usingDevStub)
+    await supabase.from('uniform_order_items').update({ status: 'denied', denial_reason: reason || null }).eq('id', i.id)
+  Object.assign(i, { status: 'denied', denial_reason: reason || null })
+  await syncOrderStatus(o)
+}
+async function approveReimb(o: AdminOrder) {
+  savingOrder.value = o.id
+  try {
+    const total = reimbTotal(o)
+    if (!auth.usingDevStub) {
+      const { error } = await supabase.from('uniform_orders').update({ status: 'approved', balance_deducted: true }).eq('id', o.id)
+      if (error) throw error
+      await supabase.from('uniform_order_items').update({ status: 'approved' }).eq('order_id', o.id)
+      if (!(await applyTx(o.account_id, total, 'debit', 'Reimbursement approved', o.id))) throw new Error('tx failed')
+    }
+    o.status = 'approved'
+    o.balance_deducted = true
+    for (const i of o.uniform_order_items) i.status = 'approved'
+    if (o.account) o.account.current_balance = Number(o.account.current_balance) - total
+  } catch {
+    window.alert('Failed to approve — reload and check the ledger before retrying.')
+  } finally {
+    savingOrder.value = null
+  }
+}
+async function denyReimb(o: AdminOrder) {
+  const reason = window.prompt('Deny this reimbursement — reason (optional):', '')
+  if (reason === null) return
+  if (!auth.usingDevStub) {
+    await supabase.from('uniform_orders').update({ status: 'denied', denial_reason: reason || null }).eq('id', o.id)
+    await supabase.from('uniform_order_items').update({ status: 'denied' }).eq('order_id', o.id)
+  }
+  o.status = 'denied'
+  o.denial_reason = reason || null
+  for (const i of o.uniform_order_items) i.status = 'denied'
+}
+async function markIssued(o: AdminOrder) {
+  const method = window.prompt('Payment method — check / direct_deposit / cash:', 'check')
+  if (!method?.trim()) return
+  const now = new Date().toISOString()
+  const patch = {
+    status: 'issued', reimbursement_issued_at: now,
+    reimbursement_issued_by: adminName.value || 'Admin', reimbursement_method: method.trim(),
+  }
+  if (!auth.usingDevStub) await supabase.from('uniform_orders').update(patch).eq('id', o.id)
+  Object.assign(o, patch)
+}
+async function cancelOrder(o: AdminOrder) {
+  if (!window.confirm('Cancel this entire order?')) return
+  if (!auth.usingDevStub) {
+    await supabase.from('uniform_orders').update({ status: 'cancelled' }).eq('id', o.id)
+    await supabase.from('uniform_order_items').update({ status: 'cancelled' }).eq('order_id', o.id)
+  }
+  o.status = 'cancelled'
+  for (const i of o.uniform_order_items) i.status = 'cancelled'
+}
+async function deleteOrder(o: AdminOrder) {
+  if (new Date(o.created_at).getFullYear() < currentYear) {
+    window.alert('This order belongs to a prior allowance year — archived records are view-only.')
+    return
+  }
+  if (!window.confirm(`Permanently delete this ${o.type === 'request' ? 'Galls request' : 'reimbursement'} for ${o.account?.name}? The ledger is refunded first. This cannot be undone.`)) return
+  try {
+    if (!auth.usingDevStub) {
+      // Refund exactly what the ledger debited for this order.
+      const { data: txs } = await supabase
+        .from('uniform_allowance_transactions')
+        .select('amount, type')
+        .eq('order_id', o.id)
+      const refund = Math.round(((txs ?? []).reduce((s, t) => s + (t.type === 'debit' ? Number(t.amount) : -Number(t.amount)), 0)) * 100) / 100
+      if (refund > 0 && !(await applyTx(o.account_id, refund, 'credit', 'Order deleted — balance reversed', o.id))) {
+        throw new Error('refund failed')
+      }
+      if (o.uniform_order_items.some((i) => i.jacket_benefit)) {
+        await supabase.from('uniform_accounts').update({ jacket_benefit_used_at: null }).eq('id', o.account_id)
+      }
+      await supabase.from('uniform_order_items').delete().eq('order_id', o.id)
+      await supabase.from('uniform_orders').delete().eq('id', o.id)
+    }
+    orders.value = orders.value.filter((x) => x.id !== o.id)
+    expandedId.value = null
+  } catch {
+    window.alert('Delete failed — reload and check the ledger before retrying.')
+  }
+}
+
+/* ── Employees tab ────────────────────────────────────────────────── */
+const empSearch = ref('')
+const empStatus = ref<'active' | 'inactive' | 'all'>('active')
+const filteredAccounts = computed(() =>
+  accounts.value
+    .filter((a) => (empStatus.value === 'all' ? true : empStatus.value === 'active' ? a.active : !a.active))
+    .filter((a) => {
+      const q = empSearch.value.trim().toLowerCase()
+      if (!q) return true
+      return a.name.toLowerCase().includes(q) || (a.email ?? '').toLowerCase().includes(q)
+    }),
+)
+async function editAccount(a: UniformAccount) {
+  const balanceStr = window.prompt(
+    `${a.name} — set current balance (was $${fmtMoney(a.current_balance)}).\nA ledger adjustment is recorded for the difference.`,
+    String(a.current_balance),
+  )
+  if (balanceStr === null) return
+  const target = parseFloat(balanceStr)
+  if (!Number.isFinite(target) || target < 0) { window.alert('Enter a valid amount.'); return }
+  const diff = Math.round((target - Number(a.current_balance)) * 100) / 100
+  if (diff === 0) return
+  const ok = await applyTx(a.id, Math.abs(diff), diff > 0 ? 'credit' : 'debit', `Manual balance adjustment by ${adminName.value || 'admin'}`)
+  if (!ok) { window.alert('Adjustment failed.'); return }
+  a.current_balance = target
+}
+async function toggleAccountActive(a: UniformAccount) {
+  if (!window.confirm(`${a.active ? 'Deactivate' : 'Activate'} ${a.name}?`)) return
+  if (!auth.usingDevStub) await supabase.from('uniform_accounts').update({ active: !a.active }).eq('id', a.id)
+  a.active = !a.active
+}
+
+/* ── Approved items tab ───────────────────────────────────────────── */
+async function addApprovedItem() {
+  const name = window.prompt('Item name:', '')
+  if (!name?.trim()) return
+  const url = window.prompt('Galls link (optional):', '') ?? ''
+  const row = { name: name.trim(), item_url: url.trim() || null, price_note: null, notes: null, category: 'jacket', sort: 100, active: true }
+  if (auth.usingDevStub) {
+    approvedAll.value = [...approvedAll.value, { id: `dev-${Date.now()}`, ...row }]
+    return
+  }
+  const { data } = await supabase.from('uniform_approved_items').insert(row).select('id').single()
+  if (data) approvedAll.value = [...approvedAll.value, { id: data.id, ...row }]
+}
+async function toggleItemActive(it: UniformApprovedItem) {
+  if (!auth.usingDevStub) await supabase.from('uniform_approved_items').update({ active: !it.active }).eq('id', it.id)
+  it.active = !it.active
+}
+async function deleteApprovedItem(it: UniformApprovedItem) {
+  if (!window.confirm(`Remove "${it.name}" from the approved list?`)) return
+  if (!auth.usingDevStub) await supabase.from('uniform_approved_items').delete().eq('id', it.id)
+  approvedAll.value = approvedAll.value.filter((x) => x.id !== it.id)
+}
+
+/* ── Requests tab ─────────────────────────────────────────────────── */
+async function decideRequest(r: AdminRequest, approve: boolean) {
+  if (!window.confirm(`${approve ? 'Approve' : 'Deny'} "${r.item_name}"?${approve ? ' It is added to the approved list immediately.' : ''}`)) return
+  const now = new Date().toISOString()
+  if (!auth.usingDevStub) {
+    const { data: claimed } = await supabase
+      .from('uniform_item_requests')
+      .update({ status: approve ? 'approved' : 'denied', decided_by: adminName.value || 'Admin', decided_at: now })
+      .eq('id', r.id)
+      .eq('status', 'pending')
+      .select('id')
+    if (!claimed?.length) { window.alert('Already decided elsewhere — reload.'); return }
+    if (approve) {
+      await supabase.from('uniform_approved_items').insert({
+        name: r.item_name, item_url: r.item_url, category: r.category || 'jacket',
+        notes: `Requested by ${r.requested_by_name}; approved by ${adminName.value || 'Admin'}`,
+      })
+    }
+  }
+  r.status = approve ? 'approved' : 'denied'
+  r.decided_by = adminName.value || 'Admin'
+  r.decided_at = now
+  if (approve) await loadAdmin()
+}
+
+const STATUS_FILTERS = ['all', 'pending', 'ordered', 'received', 'notified', 'delivered', 'approved', 'issued', 'denied', 'cancelled']
+</script>
+
+<template>
+  <div class="uad">
+    <nav class="uad__crumbs">
+      <RouterLink to="/uniforms" class="uad__crumb">Uniforms</RouterLink>
+      <span class="uad__crumb-sep">/</span>
+      <span class="uad__crumb uad__crumb--here">Admin</span>
+    </nav>
+
+    <p v-if="denied" class="uad__denied">The uniform admin panel is for uniform program admins.</p>
+
+    <template v-else>
+      <header class="uad__head">
+        <h1 class="uad__title display">Uniform Admin</h1>
+        <span v-if="pendingCount" class="uad__pending">{{ pendingCount }} pending</span>
+      </header>
+
+      <div class="uad__tabs">
+        <button type="button" class="uad__tab" :class="{ 'uad__tab--on': tab === 'orders' }" @click="tab = 'orders'">Orders</button>
+        <button type="button" class="uad__tab" :class="{ 'uad__tab--on': tab === 'employees' }" @click="tab = 'employees'">Employees</button>
+        <button type="button" class="uad__tab" :class="{ 'uad__tab--on': tab === 'items' }" @click="tab = 'items'">Approved items</button>
+        <button type="button" class="uad__tab" :class="{ 'uad__tab--on': tab === 'requests' }" @click="tab = 'requests'">
+          Requests
+          <span v-if="requests.filter((r) => r.status === 'pending').length" class="uad__tab-badge">{{ requests.filter((r) => r.status === 'pending').length }}</span>
+        </button>
+      </div>
+
+      <div v-if="loading" class="uad__empty">Loading…</div>
+
+      <!-- ── ORDERS ─────────────────────────────────────────────────── -->
+      <template v-else-if="tab === 'orders'">
+        <div class="uad__filters">
+          <div class="uad__fgroup">
+            <button v-for="t in (['all', 'request', 'reimbursement'] as const)" :key="t" type="button"
+              class="uad__fbtn" :class="{ 'uad__fbtn--on': typeFilter === t }" @click="typeFilter = t">
+              {{ t === 'all' ? 'All types' : t === 'request' ? 'Galls' : 'Reimbursements' }}
+            </button>
+          </div>
+          <div class="uad__fgroup">
+            <select v-model="statusFilter" class="uad__select" aria-label="Status filter">
+              <option v-for="s in STATUS_FILTERS" :key="s" :value="s">{{ s === 'all' ? 'All statuses' : s }}</option>
+            </select>
+            <select v-model.number="yearFilter" class="uad__select" aria-label="Year filter">
+              <option v-for="y in orderYears" :key="y" :value="y">{{ y }}{{ y < currentYear ? ' (archived)' : '' }}</option>
+            </select>
+          </div>
+          <span class="uad__count">{{ filteredOrders.length }} orders</span>
+        </div>
+
+        <p v-if="filteredOrders.length === 0" class="uad__empty">No orders match the filters.</p>
+        <div v-else class="uad__orders">
+          <div v-for="o in filteredOrders" :key="o.id" class="uad__order">
+            <button type="button" class="uad__order-hd" @click="toggleOrder(o)">
+              <span class="uad__type" :class="`uad__type--${o.type}`">{{ o.type === 'request' ? 'Galls' : 'Reimburse' }}</span>
+              <div class="uad__order-emp">
+                <span class="uad__order-name">{{ o.account?.name ?? '—' }}</span>
+                <span class="uad__order-date">{{ fmtOrderDate(o.created_at) }} · {{ o.uniform_order_items.length }} item{{ o.uniform_order_items.length === 1 ? '' : 's' }}</span>
+              </div>
+              <span class="uad__status" :class="`uad__status--${o.status}`">{{ o.status }}</span>
+              <ChevronDown :size="15" class="uad__chev" :class="{ 'uad__chev--open': expandedId === o.id }" />
+            </button>
+
+            <div v-if="expandedId === o.id" class="uad__panel">
+              <p v-if="o.notes" class="uad__notes">“{{ o.notes }}”</p>
+
+              <!-- Galls items -->
+              <template v-if="o.type === 'request'">
+                <div v-for="i in o.uniform_order_items" :key="i.id" class="uad__item" :class="{ 'uad__item--final': isFinal(i) }">
+                  <div class="uad__item-info">
+                    <span class="uad__item-name">{{ i.item_name }}<span v-if="i.is_jacket" class="uad__jchip">jacket</span></span>
+                    <span class="uad__item-sub">
+                      Size {{ i.size || '—' }} · Qty {{ i.qty }}
+                      <a v-if="i.item_url" :href="i.item_url" target="_blank" rel="noopener" class="uad__link">Galls <ExternalLink :size="10" /></a>
+                    </span>
+                    <span v-if="i.notified_at" class="uad__stamp">Notified {{ i.notified_by }} · {{ fmtOrderDate(i.notified_at) }}</span>
+                    <span v-if="i.delivered_at" class="uad__stamp">Delivered by {{ i.delivered_by }} · {{ fmtOrderDate(i.delivered_at) }}{{ i.delivery_method === 'picked_up' ? ' (picked up)' : '' }}</span>
+                    <span v-if="i.denial_reason" class="uad__stamp uad__stamp--deny">{{ i.denial_reason }}</span>
+                    <span v-if="i.jacket_benefit" class="uad__jchip uad__jchip--on">½ company-paid</span>
+                  </div>
+                  <div class="uad__item-ctrl">
+                    <template v-if="!isFinal(i) && itemEdits[i.id]">
+                      <div class="uad__price-wrap">
+                        <span class="uad__price-prefix">$</span>
+                        <input v-model="itemEdits[i.id].final_price" type="number" min="0" step="0.01" class="uad__input uad__input--price" placeholder="0.00" :disabled="i.status !== 'pending'" />
+                      </div>
+                      <input v-model="itemEdits[i.id].tracking_number" type="text" class="uad__input uad__input--track" placeholder="Tracking #" />
+                      <label v-if="i.is_jacket && !o.account?.jacket_benefit_used_at && i.status === 'pending'" class="uad__benefit">
+                        <input v-model="itemEdits[i.id].jacket_benefit" type="checkbox" /> first jacket — half company-paid
+                      </label>
+                    </template>
+                    <span v-else-if="i.final_price != null" class="uad__price-final">${{ fmtMoney(i.final_price) }}</span>
+                  </div>
+                  <div class="uad__item-actions">
+                    <span class="uad__status uad__status--sm" :class="`uad__status--${i.status}`">{{ i.status }}</span>
+                    <button v-if="i.status === 'pending'" type="button" class="uad__act" :disabled="savingItem === i.id" @click="markOrdered(o, i)">Ordered</button>
+                    <button v-else-if="i.status === 'ordered'" type="button" class="uad__act" :disabled="savingItem === i.id" @click="markReceived(o, i)">Received</button>
+                    <button v-else-if="i.status === 'received'" type="button" class="uad__act" @click="markNotified(o, i)">Notified</button>
+                    <button v-else-if="i.status === 'notified'" type="button" class="uad__act" @click="markDelivered(o, i)">Delivered</button>
+                    <button v-if="!isFinal(i)" type="button" class="uad__act uad__act--deny" @click="denyItem(o, i)">Deny</button>
+                  </div>
+                </div>
+                <div class="uad__panel-foot">
+                  <div class="uad__panel-foot-l">
+                    <button v-if="canCancel(o)" type="button" class="uad__act" @click="cancelOrder(o)">Cancel order</button>
+                    <button type="button" class="uad__act uad__act--deny" @click="deleteOrder(o)">Delete</button>
+                  </div>
+                  <span class="uad__total">Confirmed total <b>${{ fmtMoney(confirmedTotal(o)) }}</b></span>
+                </div>
+              </template>
+
+              <!-- Reimbursement -->
+              <template v-else>
+                <div class="uad__reimb">
+                  <div class="uad__reimb-items">
+                    <div v-for="i in o.uniform_order_items" :key="i.id" class="uad__reimb-row">
+                      <span>{{ i.item_name }}</span>
+                      <b>${{ fmtMoney(i.amount) }}</b>
+                    </div>
+                    <div class="uad__reimb-row uad__reimb-row--total">
+                      <span>Total</span><b>${{ fmtMoney(reimbTotal(o)) }}</b>
+                    </div>
+                    <p v-if="o.denial_reason" class="uad__stamp uad__stamp--deny">{{ o.denial_reason }}</p>
+                    <p v-if="o.status === 'issued'" class="uad__stamp">
+                      Paid {{ o.reimbursement_issued_at ? fmtOrderDate(o.reimbursement_issued_at) : '' }}
+                      · {{ o.reimbursement_issued_by }} · {{ o.reimbursement_method }}
+                    </p>
+                    <div class="uad__reimb-actions">
+                      <template v-if="o.status === 'pending'">
+                        <button type="button" class="uad__act uad__act--approve" :disabled="savingOrder === o.id" @click="approveReimb(o)">
+                          {{ savingOrder === o.id ? 'Processing…' : 'Approve & deduct balance' }}
+                        </button>
+                        <button type="button" class="uad__act uad__act--deny" @click="denyReimb(o)">Deny</button>
+                      </template>
+                      <button v-if="o.status === 'approved'" type="button" class="uad__act" @click="markIssued(o)">Mark payment issued</button>
+                      <button type="button" class="uad__act uad__act--deny" @click="deleteOrder(o)">Delete</button>
+                    </div>
+                  </div>
+                  <div class="uad__receipt">
+                    <span class="uad__receipt-label">Receipt</span>
+                    <a v-if="receiptUrls[o.id]" :href="receiptUrls[o.id]!" target="_blank" rel="noopener">
+                      <img :src="receiptUrls[o.id]!" class="uad__receipt-img" alt="Receipt" />
+                    </a>
+                    <span v-else class="uad__receipt-none">{{ o.receipt_path ? 'Loading…' : 'No receipt on file' }}</span>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <!-- ── EMPLOYEES ──────────────────────────────────────────────── -->
+      <template v-else-if="tab === 'employees'">
+        <div class="uad__filters">
+          <div class="uad__fgroup">
+            <button v-for="s in (['active', 'inactive', 'all'] as const)" :key="s" type="button"
+              class="uad__fbtn" :class="{ 'uad__fbtn--on': empStatus === s }" @click="empStatus = s">{{ s }}</button>
+          </div>
+          <input v-model="empSearch" type="search" class="uad__input uad__input--search" placeholder="Search name or email…" />
+          <span class="uad__count">{{ filteredAccounts.length }} employees</span>
+        </div>
+        <div class="uad__table">
+          <div v-for="a in filteredAccounts" :key="a.id" class="uad__emp" :class="{ 'uad__emp--off': !a.active }">
+            <div class="uad__emp-main">
+              <span class="uad__emp-name">{{ a.name }}
+                <span v-if="a.is_admin" class="uad__jchip">admin</span>
+                <span v-if="!a.user_id" class="uad__jchip uad__jchip--warn">not linked</span>
+              </span>
+              <span class="uad__emp-email">{{ a.email ?? '—' }} · {{ a.employee_type === 'full_time' ? 'Full-time' : 'Part-time' }}</span>
+            </div>
+            <div class="uad__emp-money">
+              <span class="uad__emp-balance" :class="{ 'uad__emp-balance--low': a.current_balance < 50 }">${{ fmtMoney(a.current_balance) }}</span>
+              <span class="uad__emp-allow">of ${{ fmtMoney(a.annual_allowance) }}</span>
+            </div>
+            <div class="uad__emp-actions">
+              <button type="button" class="uad__act" @click="editAccount(a)">Adjust balance</button>
+              <button type="button" class="uad__act" @click="toggleAccountActive(a)">{{ a.active ? 'Deactivate' : 'Activate' }}</button>
+            </div>
+          </div>
+        </div>
+        <p class="uad__hint">New hires onboard automatically from the roster each hour (full-time $250 / part-time $150). Balance adjustments are recorded in the ledger.</p>
+      </template>
+
+      <!-- ── APPROVED ITEMS ─────────────────────────────────────────── -->
+      <template v-else-if="tab === 'items'">
+        <div class="uad__filters">
+          <button type="button" class="uad__act" @click="addApprovedItem"><Plus :size="13" /> Add item</button>
+          <span class="uad__count">{{ approvedAll.length }} on the list</span>
+        </div>
+        <p v-if="approvedAll.length === 0" class="uad__empty">Nothing on the approved list yet.</p>
+        <div v-else class="uad__table">
+          <div v-for="it in approvedAll" :key="it.id" class="uad__emp" :class="{ 'uad__emp--off': !it.active }">
+            <div class="uad__emp-main">
+              <span class="uad__emp-name">{{ it.name }}<span v-if="!it.active" class="uad__jchip uad__jchip--warn">hidden</span></span>
+              <span class="uad__emp-email">
+                {{ [it.price_note, it.notes].filter(Boolean).join(' · ') || '—' }}
+                <a v-if="it.item_url" :href="it.item_url" target="_blank" rel="noopener" class="uad__link">Galls <ExternalLink :size="10" /></a>
+              </span>
+            </div>
+            <div class="uad__emp-actions">
+              <button type="button" class="uad__act" @click="toggleItemActive(it)">{{ it.active ? 'Hide' : 'Show' }}</button>
+              <button type="button" class="uad__act uad__act--deny" @click="deleteApprovedItem(it)">Delete</button>
+            </div>
+          </div>
+        </div>
+        <p class="uad__hint">Employees can only order jackets from this list; it shows on their uniforms page.</p>
+      </template>
+
+      <!-- ── REQUESTS ───────────────────────────────────────────────── -->
+      <template v-else>
+        <p v-if="requests.length === 0" class="uad__empty">No add-an-item requests yet.</p>
+        <div v-else class="uad__table">
+          <div v-for="r in requests" :key="r.id" class="uad__emp">
+            <div class="uad__emp-main">
+              <span class="uad__emp-name">{{ r.item_name }}</span>
+              <span class="uad__emp-email">
+                {{ r.requested_by_name }} · {{ fmtOrderDate(r.created_at) }}
+                <a v-if="r.item_url" :href="r.item_url" target="_blank" rel="noopener" class="uad__link">Galls <ExternalLink :size="10" /></a>
+              </span>
+              <span v-if="r.reason" class="uad__emp-email">“{{ r.reason }}”</span>
+              <span v-if="r.status !== 'pending'" class="uad__emp-email">{{ r.status }} by {{ r.decided_by }}{{ r.decided_at ? ` · ${fmtOrderDate(r.decided_at)}` : '' }}</span>
+            </div>
+            <div class="uad__emp-actions">
+              <template v-if="r.status === 'pending'">
+                <button type="button" class="uad__act uad__act--approve" @click="decideRequest(r, true)">Approve</button>
+                <button type="button" class="uad__act uad__act--deny" @click="decideRequest(r, false)">Deny</button>
+              </template>
+              <span v-else class="uad__status" :class="`uad__status--${r.status}`">{{ r.status }}</span>
+            </div>
+          </div>
+        </div>
+        <p class="uad__hint">The Chief and Justin also get one-click Approve / Deny emails for each request — the first decision wins.</p>
+      </template>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.uad { max-width: 1080px; margin: 0 auto; padding: 24px 16px 80px; }
+@media (min-width: 768px) { .uad { padding: 24px 32px 80px; } }
+.uad__denied { color: var(--color-muted); padding: 40px 0; text-align: center; }
+
+.uad__crumbs { display: flex; gap: 7px; font-size: 12px; margin-bottom: 10px; }
+.uad__crumb { color: var(--color-muted); text-decoration: none; }
+.uad__crumb--here { color: var(--color-ink); font-weight: 600; }
+.uad__crumb-sep { color: var(--color-line); }
+
+.uad__head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 12px; }
+.uad__title { font-size: 30px; line-height: 1.1; color: var(--color-ink); }
+.uad__pending { font-size: 12px; font-weight: 700; color: #8a6a1d; }
+
+.uad__tabs { display: flex; gap: 2px; border-bottom: 2px solid var(--color-ink); margin-bottom: 14px; flex-wrap: wrap; }
+.uad__tab {
+  font: inherit; font-size: 12.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--color-ink-soft); background: none; border: none; padding: 9px 14px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.uad__tab--on { color: var(--color-surface); background: var(--color-ink); }
+.uad__tab-badge { font-size: 10px; background: #8a2b2b; color: #fff; border-radius: 20px; padding: 1px 6px; }
+
+.uad__filters { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 0 12px; }
+.uad__fgroup { display: flex; gap: 4px; }
+.uad__fbtn {
+  font: inherit; font-size: 12px; font-weight: 600; color: var(--color-ink-soft); background: var(--color-surface);
+  border: 1px solid var(--color-line); border-radius: 2px; padding: 5px 11px; cursor: pointer; text-transform: capitalize;
+}
+.uad__fbtn--on { background: var(--color-ink); border-color: var(--color-ink); color: var(--color-surface); }
+.uad__select {
+  font: inherit; font-size: 12.5px; color: var(--color-ink); background: var(--color-surface);
+  border: 1px solid var(--color-line); border-radius: 2px; padding: 5px 8px;
+}
+.uad__count { margin-left: auto; font-size: 12px; color: var(--color-muted); }
+.uad__empty { padding: 30px 0; font-size: 13px; color: var(--color-muted); text-align: center; }
+.uad__hint { margin-top: 12px; font-size: 12px; color: var(--color-muted); }
+
+.uad__orders { display: flex; flex-direction: column; gap: 8px; }
+.uad__order { border: 1px solid var(--color-line); background: var(--color-surface); }
+.uad__order-hd { width: 100%; display: flex; align-items: center; gap: 12px; font: inherit; text-align: left; background: none; border: none; padding: 11px 14px; cursor: pointer; }
+.uad__type { font-size: 10px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; padding: 3px 8px; border-radius: 20px; border: 1px solid var(--color-line); color: var(--color-ink-soft); flex-shrink: 0; }
+.uad__type--request { border-color: color-mix(in oklab, #c9a84c 50%, var(--color-surface)); color: #8a6a1d; }
+.uad__order-emp { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.uad__order-name { font-size: 13.5px; font-weight: 700; color: var(--color-ink); }
+.uad__order-date { font-size: 11.5px; color: var(--color-muted); }
+.uad__chev { color: var(--color-muted); transition: transform 150ms; }
+.uad__chev--open { transform: rotate(180deg); }
+
+.uad__status { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; padding: 3px 9px; border-radius: 20px; border: 1px solid var(--color-line); color: var(--color-ink-soft); flex-shrink: 0; }
+.uad__status--sm { padding: 2px 7px; }
+.uad__status--pending { color: #8a6a1d; border-color: color-mix(in oklab, #c9a84c 50%, var(--color-surface)); }
+.uad__status--ordered, .uad__status--received, .uad__status--notified { color: #1b4d8a; border-color: color-mix(in oklab, #1b4d8a 35%, var(--color-surface)); }
+.uad__status--delivered, .uad__status--approved, .uad__status--issued { color: #1d6b3a; border-color: color-mix(in oklab, #1d6b3a 35%, var(--color-surface)); }
+.uad__status--denied, .uad__status--cancelled { color: #8a2b2b; border-color: color-mix(in oklab, #8a2b2b 35%, var(--color-surface)); }
+
+.uad__panel { border-top: 1px solid var(--color-line-soft); padding: 10px 14px 14px; }
+.uad__notes { font-size: 12.5px; color: var(--color-ink-soft); margin: 2px 0 10px; }
+.uad__item { display: flex; align-items: flex-start; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--color-line-soft); flex-wrap: wrap; }
+.uad__item--final { opacity: 0.72; }
+.uad__item-info { flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 3px; }
+.uad__item-name { font-size: 13px; font-weight: 700; color: var(--color-ink); }
+.uad__item-sub { font-size: 11.5px; color: var(--color-muted); display: inline-flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.uad__link { display: inline-flex; align-items: center; gap: 3px; color: var(--color-ink-soft); text-decoration: none; }
+.uad__link:hover { color: var(--color-ink); }
+.uad__stamp { font-size: 11px; color: var(--color-muted); }
+.uad__stamp--deny { color: #8a2b2b; }
+.uad__jchip { margin-left: 7px; font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #8a6a1d; }
+.uad__jchip--on { margin-left: 0; }
+.uad__jchip--warn { color: #8a2b2b; }
+
+.uad__item-ctrl { display: flex; flex-direction: column; gap: 6px; }
+.uad__price-wrap { position: relative; }
+.uad__price-prefix { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); font-size: 12px; color: var(--color-muted); }
+.uad__input { font: inherit; font-size: 12.5px; color: var(--color-ink); background: var(--color-surface); border: 1px solid var(--color-line); border-radius: 2px; padding: 6px 9px; }
+.uad__input:focus { outline: none; border-color: var(--color-ink); }
+.uad__input--price { width: 96px; padding-left: 20px; }
+.uad__input--track { width: 150px; }
+.uad__input--search { min-width: 200px; }
+.uad__benefit { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: #8a6a1d; }
+.uad__price-final { font-size: 13px; font-weight: 700; color: var(--color-ink); }
+
+.uad__item-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+.uad__act {
+  display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: 11.5px; font-weight: 700;
+  color: var(--color-ink-soft); background: var(--color-surface); border: 1px solid var(--color-line); border-radius: 2px;
+  padding: 5px 10px; cursor: pointer;
+}
+.uad__act:hover:not(:disabled) { color: var(--color-ink); border-color: var(--color-ink); }
+.uad__act:disabled { opacity: 0.45; cursor: default; }
+.uad__act--deny { color: #8a2b2b; }
+.uad__act--deny:hover:not(:disabled) { color: #8a2b2b; border-color: #8a2b2b; }
+.uad__act--approve { color: #1d6b3a; }
+.uad__act--approve:hover:not(:disabled) { color: #1d6b3a; border-color: #1d6b3a; }
+
+.uad__panel-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 10px; }
+.uad__panel-foot-l { display: flex; gap: 8px; }
+.uad__total { font-size: 12px; color: var(--color-ink-soft); }
+.uad__total b { font-size: 14px; color: var(--color-ink); }
+
+.uad__reimb { display: flex; gap: 20px; flex-wrap: wrap; }
+.uad__reimb-items { flex: 1; min-width: 260px; }
+.uad__reimb-row { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--color-ink); padding: 6px 0; border-bottom: 1px solid var(--color-line-soft); }
+.uad__reimb-row--total { border-bottom: none; font-weight: 700; }
+.uad__reimb-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.uad__receipt { width: 200px; display: flex; flex-direction: column; gap: 6px; }
+.uad__receipt-label { font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-muted); }
+.uad__receipt-img { max-width: 100%; max-height: 240px; object-fit: contain; border: 1px solid var(--color-line); }
+.uad__receipt-none { font-size: 12px; color: var(--color-muted); }
+
+.uad__table { display: flex; flex-direction: column; }
+.uad__emp { display: flex; align-items: center; gap: 14px; padding: 10px 2px; border-bottom: 1px solid var(--color-line-soft); flex-wrap: wrap; }
+.uad__emp--off { opacity: 0.55; }
+.uad__emp-main { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 1px; }
+.uad__emp-name { font-size: 13.5px; font-weight: 700; color: var(--color-ink); }
+.uad__emp-email { font-size: 11.5px; color: var(--color-muted); display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.uad__emp-money { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
+.uad__emp-balance { font-size: 14px; font-weight: 700; color: var(--color-ink); }
+.uad__emp-balance--low { color: #8a2b2b; }
+.uad__emp-allow { font-size: 11px; color: var(--color-muted); }
+.uad__emp-actions { display: flex; gap: 6px; }
+</style>

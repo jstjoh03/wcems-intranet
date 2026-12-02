@@ -27,6 +27,7 @@ import {
   ExternalLink,
   Boxes,
   Radio,
+  Shirt,
 } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useQuickLinks } from '@/composables/useQuickLinks'
@@ -144,6 +145,7 @@ const pageGroups = computed<NavGroup[]>(() => [
       /* Command staff (supervisors + admins) only. */
       ...(auth.isSupervisor ? [{ label: 'Command', to: '/command', icon: Radio }] : []),
       { label: 'Call Volume Insights', to: '/insights', icon: BarChart3 },
+      { label: 'Uniforms', to: '/uniforms', icon: Shirt },
     ],
   },
   {

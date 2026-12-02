@@ -86,7 +86,7 @@ const nav = computed<NavItem[]>(() => [
   },
   {
     label: 'Field Ops',
-    match: ['/hospitals', '/mih-referral', '/equipment', '/command', '/insights'],
+    match: ['/hospitals', '/mih-referral', '/equipment', '/command', '/insights', '/uniforms'],
     children: [
       { label: 'Hospitals', to: '/hospitals' },
       { label: 'MIH Patient Referral', to: '/mih-referral' },
@@ -95,7 +95,7 @@ const nav = computed<NavItem[]>(() => [
          Supervisor Daily Summary, and its archive. */
       ...(auth.isSupervisor ? [{ label: 'Command', to: '/command' }] : []),
       { label: 'Call Volume Insights', to: '/insights' },
-      { label: 'Uniforms', url: 'https://uniforms.wallercountyems.com' },
+      { label: 'Uniforms', to: '/uniforms' },
     ],
   },
   {
