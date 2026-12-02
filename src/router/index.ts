@@ -307,6 +307,18 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/clinical/TrainingReportsView.vue'),
   },
   {
+    /* Pipeline-wide FTEP progress report builder (board viewers). */
+    path: '/clinical/reports/ftep',
+    name: 'clinical-reports-ftep',
+    component: () => import('@/views/clinical/FtepProgressReportView.vue'),
+  },
+  {
+    /* Certification & compliance report builder (board viewers). */
+    path: '/clinical/reports/compliance',
+    name: 'clinical-reports-compliance',
+    component: () => import('@/views/clinical/CertComplianceReportView.vue'),
+  },
+  {
     path: '/clinical/ftep',
     name: 'clinical-ftep',
     component: () => import('@/views/clinical/FtepHomeView.vue'),

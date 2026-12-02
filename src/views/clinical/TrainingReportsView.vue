@@ -273,6 +273,12 @@ async function archivePdf(m: string) {
         The board packet, assembled from the training record — sessions and attendance flow in on
         their own; add 1-on-1s and outside courses by hand, then file the month.
       </p>
+      <nav class="tr__others" aria-label="Other report builders">
+        Other reports:
+        <RouterLink class="tr__other-link" to="/clinical/reports/ftep">FTEP progress</RouterLink>
+        ·
+        <RouterLink class="tr__other-link" to="/clinical/reports/compliance">Cert compliance</RouterLink>
+      </nav>
     </header>
 
     <!-- Month register -->
@@ -502,6 +508,15 @@ async function archivePdf(m: string) {
 .tr__head { margin-bottom: 18px; }
 .tr__title { font-size: 32px; line-height: 1.1; color: var(--color-ink); }
 .tr__sub { margin-top: 5px; font-size: 13px; color: var(--color-muted); max-width: 640px; }
+.tr__others { margin-top: 8px; font-size: 12.5px; color: var(--color-muted); }
+.tr__other-link {
+  font-weight: 600;
+  color: var(--color-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: var(--color-line);
+}
+.tr__other-link:hover { text-decoration-color: var(--color-ink); }
 
 .tr__bar {
   display: flex;
