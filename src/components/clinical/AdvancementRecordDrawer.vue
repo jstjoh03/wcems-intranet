@@ -63,7 +63,8 @@ onMounted(() => {
 
 /* ── Certifications of completion ───────────────────────────────────── */
 
-const floor = computed(() => (props.timeline?.transition === 'P1_P2' ? 4.0 : 3.5))
+/* 3.5 on every track per the printed checklists (Justin, 2026-12-02). */
+const floor = computed(() => 3.5)
 
 const dorEvidence = computed(() => {
   const c = cur.value

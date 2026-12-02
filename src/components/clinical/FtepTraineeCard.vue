@@ -184,7 +184,8 @@ const daysCell = computed(() => {
   }
 })
 
-const floorFor = computed(() => (props.timeline?.transition === 'P1_P2' ? 4.0 : 3.5))
+/* 3.5 on every track per the printed checklists (Justin, 2026-12-02). */
+const floorFor = computed(() => 3.5)
 
 const dorCell = computed(() => {
   const last = ftep.lastDorDate(props.person.userId)

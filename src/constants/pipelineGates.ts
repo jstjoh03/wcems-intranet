@@ -161,14 +161,15 @@ export const TRANSITIONS: Record<PipelineTransition, TransitionDef> = {
   /* P1 → P2 — mirrors the printed "Credentialing Checklist · P1 to P2"
      (2026-12-02): TWO in-charge mega codes, open-book protocol exam,
      no oral board, no workbook gate. OpIQ/NarcSafe are already held
-     from the P1 credential, so they are never re-listed here. The DOR
-     floor stays at the Guide's 4.0 for the in-charge standard. */
+     from the P1 credential, so they are never re-listed here. DOR
+     floor 3.5 per the printed checklist (Justin, 2026-12-02 — the
+     Guide's older 4.0 in-charge floor is superseded). */
   P1_P2: {
     transition: 'P1_P2',
     label: 'P1 → P2',
     toLabel: 'P2',
     gates: [
-      metric('dor_avg', 'DOR advancement standard (final four)', '≥4.0, no section below 3', 'verify'),
+      metric('dor_avg', 'DOR advancement standard (final four)', '≥3.5, no section below 3', 'verify'),
       metric('incharge_icrs', 'Scored ALS call evaluations', '10 required', 'verify'),
       check('chk_lexipol', 'Lexipol phase learning plans complete', 'onboarding compliance track current', 'verify'),
       { ...check('accel_forms', 'Accelerated-path enrollment forms on file', 'Enrollment Acknowledgement + Recommendation', 'verify'), accelOnly: true },
@@ -560,16 +561,17 @@ export function gateItemsForTransition(
       if (r.txLicenseExpiresAt >= new Date().toISOString().slice(0, 10)) status = 'complete'
     }
     /* The DOR average self-completes once the credential-scoped final
-       four meet the floor with no category below 3 (Guide standard):
-       P1C→P1 floor 3.5 · P1→P2 floor 4.0. Requires a FULL window —
-       a running average over fewer DORs shows but never completes. */
+       four meet the 3.5 floor with no category below 3 — every printed
+       checklist (EC→EMT, P1C→P1, P1→P2) uses 3.5. Requires a FULL
+       window — a running average over fewer DORs shows but never
+       completes. */
     if (
       g.key === 'dor_avg' &&
       open &&
       stats?.dorAvg != null &&
       (stats.dorCount ?? 0) >= (stats.dorWindow ?? 4)
     ) {
-      const floor = transition === 'P1_P2' ? 4.0 : 3.5
+      const floor = 3.5
       if (stats.dorAvg >= floor && (stats.dorBelowThree ?? 0) === 0) status = 'complete'
     }
     return {
