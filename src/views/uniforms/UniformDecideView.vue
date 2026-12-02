@@ -83,15 +83,11 @@ async function decide() {
 
 <template>
   <div class="und__wrap">
-    <div
-      class="und__card"
-      :class="{
-        'und__card--ok': state === 'confirm' && action === 'approve',
-        'und__card--err': (state === 'confirm' && action === 'deny') || state === 'invalid' || outcome === 'denied',
-        'und__card--warn': state === 'already',
-      }"
-    >
-      <p class="und__kicker">Waller County EMS · Uniform Program</p>
+    <div class="und__card">
+      <div class="und__brand">
+        <div class="und__brand-name">WALLER COUNTY EMS</div>
+        <div class="und__brand-eyebrow">Uniform Program</div>
+      </div>
 
       <template v-if="state === 'loading' || state === 'working'">
         <h1 class="und__title">One moment…</h1>
@@ -134,27 +130,39 @@ async function decide() {
 </template>
 
 <style scoped>
-.und__wrap { max-width: 480px; margin: 0 auto; padding: 60px 20px; }
+.und__wrap { max-width: 500px; margin: 0 auto; padding: 56px 20px; }
 .und__card {
-  background: var(--color-surface, #fff);
-  border: 1px solid var(--color-border, #d9dce3);
-  border-top: 4px solid #996c15;
-  border-radius: 6px;
-  padding: 28px 26px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  padding: 26px 28px 28px;
+  box-shadow: 0 1px 2px oklch(0.2 0.02 260 / 0.06);
 }
-.und__card--ok { border-top-color: #1d6b3a; }
-.und__card--err { border-top-color: #8a2b2b; }
-.und__card--warn { border-top-color: #996c15; }
-.und__kicker { margin: 0 0 4px; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-muted, #6a7080); }
-.und__title { margin: 0 0 12px; font-size: 20px; color: var(--color-text, #1a2238); }
-.und__body { color: var(--color-text, #444); margin: 0 0 6px; }
+.und__brand {
+  border-bottom: 3px solid var(--color-brand-600);
+  padding-bottom: 10px;
+  margin-bottom: 18px;
+}
+.und__brand-name {
+  font-size: 16px; font-weight: 700; letter-spacing: 0.04em;
+  color: var(--color-brand-600);
+}
+.und__brand-eyebrow {
+  font-size: 11px; font-weight: 600; letter-spacing: 0.14em;
+  text-transform: uppercase; color: var(--color-accent-600);
+}
+.und__title { margin: 0 0 12px; font-size: 20px; font-weight: 700; color: var(--color-ink); }
+.und__body { color: var(--color-ink-soft); margin: 0 0 6px; line-height: 1.55; }
 .und__link { margin: 0 0 6px; font-size: 13px; overflow-wrap: anywhere; }
-.und__meta { color: var(--color-muted, #666); font-size: 13px; margin: 0 0 18px; }
+.und__link a { color: var(--color-brand-600); }
+.und__meta { color: var(--color-muted); font-size: 13px; margin: 0 0 18px; }
 .und__btn {
-  display: inline-block; padding: 13px 30px; border: 0; border-radius: 4px;
-  color: #fff; font-weight: 700; font-size: 15px; cursor: pointer;
+  display: inline-block; padding: 11px 24px; border: 0; border-radius: 8px;
+  color: #fff; font-weight: 600; font-size: 14.5px; cursor: pointer;
 }
-.und__btn--ok { background: #1d6b3a; }
-.und__btn--err { background: #8a2b2b; }
-.und__foot { color: var(--color-muted, #9aa0ad); font-size: 12px; text-align: center; margin-top: 14px; }
+.und__btn--ok { background: var(--color-brand-600); }
+.und__btn--ok:hover { background: var(--color-brand-700); }
+.und__btn--err { background: #b3261e; }
+.und__btn--err:hover { background: oklch(0.42 0.17 27); }
+.und__foot { color: var(--color-muted-soft); font-size: 12px; text-align: center; margin-top: 14px; }
 </style>

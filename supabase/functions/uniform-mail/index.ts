@@ -8,8 +8,13 @@
 //   • Galls order        → Laurel Vandagriff      (places the order)
 //   • Reimbursement      → accounting@            (cuts the check)
 //   • Add-item request   → Chief Getschman + Justin, with one-click
-//     Approve / Deny links into uniform-request-decide. The single-use
-//     token is minted here; only its sha-256 lands in the row.
+//     Approve / Deny links into the portal's /uniform-decide page. The
+//     single-use token is minted here; only its sha-256 lands in the row.
+//
+// Emails use the house notification shell (navy/gold header, greeting,
+// navy button, grey footer — same design as sched-notify). Sent from
+// noreply@ (Justin, 2026-12-02), falling back to office@ if that
+// mailbox isn't provisioned — deliver over drop, like sched-notify.
 //
 // Line items are inserted right after the order row, so the order
 // branch retries the item fetch briefly before composing.
@@ -25,13 +30,18 @@ const env = Deno.env
 
 const SUPABASE_URL = env.get('SUPABASE_URL') ?? ''
 const SERVICE_ROLE_KEY = env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-const SENDER = 'office@wallercountyems.com'
+const SENDER = 'noreply@wallercountyems.com'
+const SENDER_FALLBACK = 'office@wallercountyems.com'
 const PORTAL = 'https://employee.wallercountyems.com'
 
 const JUSTIN = 'justin.stjohn@wallercountyems.com'
 const LAUREL = 'laurel.vandagriff@wallercountyems.com'
 const ACCOUNTING = 'accounting@wallercountyems.com'
 const CHIEF = 'rhonda.getschman@wallercountyems.com'
+
+const NAVY = '#182644'
+const GOLD = '#a8842c'
+const RED = '#b3261e'
 
 async function graphToken(): Promise<string | null> {
   const tenant = env.get('GRAPH_TENANT_ID')
@@ -61,8 +71,9 @@ async function sendMail(
   cc: string[],
   subject: string,
   html: string,
-) {
-  const res = await fetch(`https://graph.microsoft.com/v1.0/users/${SENDER}/sendMail`, {
+  from = SENDER,
+): Promise<boolean> {
+  const res = await fetch(`https://graph.microsoft.com/v1.0/users/${from}/sendMail`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -75,7 +86,16 @@ async function sendMail(
       saveToSentItems: true,
     }),
   })
-  if (!res.ok) console.warn('[uniform-mail] sendMail failed:', res.status, (await res.text()).slice(0, 200))
+  if (!res.ok) {
+    const txt = (await res.text()).slice(0, 300)
+    // noreply@ may not be provisioned — deliver from the fallback
+    // mailbox instead of dropping, same pattern as sched-notify.
+    if (from === SENDER && (res.status === 404 || txt.includes('ErrorInvalidUser') || txt.includes('MailboxNotEnabledForRESTAPI'))) {
+      console.warn('[uniform-mail] noreply@ unavailable, falling back to', SENDER_FALLBACK)
+      return sendMail(tok, to, cc, subject, html, SENDER_FALLBACK)
+    }
+    console.warn('[uniform-mail] sendMail failed:', res.status, txt.slice(0, 200))
+  }
   return res.ok
 }
 
@@ -85,7 +105,22 @@ function esc(s: unknown): string {
 const money = (n: unknown) =>
   Number(n ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
-const FOOT = `<p style="color:#888;font-size:12px">Waller County EMS employee portal · automated notice</p>`
+/* House notification shell — matches sched-notify's email design. */
+function shell(greeting: string, bodyHtml: string, footer: string): string {
+  return `
+  <div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;line-height:1.55;color:#273142;max-width:640px;">
+    <div style="border-bottom:3px solid ${NAVY};padding-bottom:10px;margin-bottom:16px;">
+      <div style="font-size:17px;font-weight:700;color:${NAVY};letter-spacing:0.04em;">WALLER COUNTY EMS</div>
+      <div style="font-size:11px;letter-spacing:0.14em;color:${GOLD};font-weight:600;">UNIFORM PROGRAM</div>
+    </div>
+    ${greeting ? `<p>Hi ${esc(greeting)},</p>` : ''}
+    ${bodyHtml}
+    <p style="margin-top:18px;color:#8a8f99;font-size:12px;">${footer}</p>
+  </div>`
+}
+
+const btn = (label: string, url: string, color = NAVY) =>
+  `<a href="${url}" style="display:inline-block;background:${color};color:#ffffff;text-decoration:none;font-weight:600;padding:9px 18px;border-radius:8px;margin:0 10px 0 0;">${label}</a>`
 
 async function sha256Hex(s: string): Promise<string> {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))
@@ -134,29 +169,25 @@ Deno.serve(async (req: Request) => {
        function directly: Supabase sandboxes HTML from *.supabase.co
        function URLs into text/plain (anti-phishing). */
     const decide = `${PORTAL}/uniform-decide?id=${id}&token=${raw}`
-    const btn = (label: string, url: string, color: string) =>
-      `<a href="${url}" style="display:inline-block;padding:12px 28px;margin:4px 10px 4px 0;background:${color};color:#fff;text-decoration:none;border-radius:4px;font-weight:700">${label}</a>`
 
-    const html = `
-      <p><b>${esc(r.requested_by_name)}</b> asked for an item to be added to the approved uniform list:</p>
-      <table style="border-collapse:collapse;margin:10px 0 16px">
-        <tr><td style="padding:3px 14px 3px 0;color:#666">Item</td><td style="padding:3px 0"><b>${esc(r.item_name)}</b></td></tr>
-        ${r.item_url ? `<tr><td style="padding:3px 14px 3px 0;color:#666">Link</td><td style="padding:3px 0"><a href="${esc(r.item_url)}">${esc(r.item_url)}</a></td></tr>` : ''}
-        ${r.reason ? `<tr><td style="padding:3px 14px 3px 0;color:#666">Why</td><td style="padding:3px 0">${esc(r.reason)}</td></tr>` : ''}
-      </table>
-      <p>
-        ${btn('Approve — add to the list', `${decide}&action=approve&who=chief`, '#1d6b3a')}
-        ${btn('Deny', `${decide}&action=deny&who=chief`, '#8a2b2b')}
-      </p>
-      <p style="color:#666;font-size:13px">Either button opens a small confirmation page. Approving adds the
-      item to the approved list in the portal immediately — nothing else to do. The first decision
-      wins; the links then expire.</p>
-      ${FOOT}`
+    const requestEmail = (greeting: string, who: string) =>
+      shell(
+        greeting,
+        `<p style="margin:0 0 10px;"><b>${esc(r.requested_by_name)}</b> asked for an item to be added to the approved uniform list:</p>
+        <table style="border-collapse:collapse;margin:4px 0 14px;">
+          <tr><td style="padding:3px 14px 3px 0;color:#8a8f99;">Item</td><td style="padding:3px 0;"><b>${esc(r.item_name)}</b></td></tr>
+          ${r.item_url ? `<tr><td style="padding:3px 14px 3px 0;color:#8a8f99;">Link</td><td style="padding:3px 0;"><a href="${esc(r.item_url)}" style="color:${NAVY};">${esc(r.item_url)}</a></td></tr>` : ''}
+          ${r.reason ? `<tr><td style="padding:3px 14px 3px 0;color:#8a8f99;">Why</td><td style="padding:3px 0;">${esc(r.reason)}</td></tr>` : ''}
+        </table>
+        <p style="margin:16px 0 0;">
+          ${btn('Approve — add to the list', `${decide}&action=approve&who=${who}`)}
+          ${btn('Deny', `${decide}&action=deny&who=${who}`, RED)}
+        </p>`,
+        'Either button opens a confirmation page. Approving adds the item to the approved list immediately — the first decision wins, then the links expire.',
+      )
 
-    const htmlJustin = html.replaceAll('&who=chief', '&who=justin')
-
-    const ok1 = await sendMail(tok, [CHIEF], [], `Uniform list request — ${r.item_name}`, html)
-    const ok2 = await sendMail(tok, [JUSTIN], [], `Uniform list request — ${r.item_name}`, htmlJustin)
+    const ok1 = await sendMail(tok, [CHIEF], [], `Uniform list request — ${r.item_name}`, requestEmail('Chief', 'chief'))
+    const ok2 = await sendMail(tok, [JUSTIN], [], `Uniform list request — ${r.item_name}`, requestEmail('Justin', 'justin'))
     return new Response(JSON.stringify({ mailed: Number(ok1) + Number(ok2) }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
@@ -192,28 +223,30 @@ Deno.serve(async (req: Request) => {
     const rows = items
       .map(
         (i) => `<tr>
-          <td style="padding:6px 14px 6px 0;border-bottom:1px solid #eee">
-            <b>${esc(i.item_name)}</b>${i.is_jacket ? ' <span style="color:#996c15">(jacket)</span>' : ''}
-            ${i.item_url ? `<br><a href="${esc(i.item_url)}" style="font-size:13px">${esc(i.item_url)}</a>` : ''}
+          <td style="padding:6px 14px 6px 0;border-bottom:1px solid #e4e7ee;">
+            <b>${esc(i.item_name)}</b>${i.is_jacket ? ` <span style="color:${GOLD};">(jacket)</span>` : ''}
+            ${i.item_url ? `<br><a href="${esc(i.item_url)}" style="font-size:13px;color:${NAVY};">${esc(i.item_url)}</a>` : ''}
           </td>
-          <td style="padding:6px 14px 6px 0;border-bottom:1px solid #eee">${esc(i.size || '—')}</td>
-          <td style="padding:6px 0;border-bottom:1px solid #eee">${esc(i.qty ?? 1)}</td>
+          <td style="padding:6px 14px 6px 0;border-bottom:1px solid #e4e7ee;">${esc(i.size || '—')}</td>
+          <td style="padding:6px 0;border-bottom:1px solid #e4e7ee;">${esc(i.qty ?? 1)}</td>
         </tr>`,
       )
       .join('')
-    const html = `
-      <p><b>${esc(name)}</b> submitted a Galls uniform order (${items.length} item${items.length === 1 ? '' : 's'}).</p>
-      <table style="border-collapse:collapse;margin:10px 0 14px;min-width:420px">
-        <tr><th align="left" style="padding:0 14px 6px 0;color:#666;font-size:12px">ITEM</th>
-            <th align="left" style="padding:0 14px 6px 0;color:#666;font-size:12px">SIZE</th>
-            <th align="left" style="padding:0 0 6px;color:#666;font-size:12px">QTY</th></tr>
+    const html = shell(
+      'Laurel',
+      `<p style="margin:0 0 10px;"><b>${esc(name)}</b> submitted a Galls uniform order (${items.length} item${items.length === 1 ? '' : 's'}).</p>
+      <table style="border-collapse:collapse;margin:4px 0 14px;min-width:420px;">
+        <tr><th align="left" style="padding:0 14px 6px 0;color:#8a8f99;font-size:12px;">ITEM</th>
+            <th align="left" style="padding:0 14px 6px 0;color:#8a8f99;font-size:12px;">SIZE</th>
+            <th align="left" style="padding:0 0 6px;color:#8a8f99;font-size:12px;">QTY</th></tr>
         ${rows}
       </table>
-      ${order.notes ? `<p><b>Notes:</b> ${esc(order.notes)}</p>` : ''}
-      <p>Allowance remaining: <b>$${money(acct.current_balance)}</b>
+      ${order.notes ? `<p style="margin:0 0 10px;"><b>Notes:</b> ${esc(order.notes)}</p>` : ''}
+      <p style="margin:0 0 10px;">Allowance remaining: <b>$${money(acct.current_balance)}</b>
       (deductions post when each item is marked ordered with its final price).</p>
-      <p><a href="${PORTAL}/uniforms/admin">Process it in the uniform admin panel</a></p>
-      ${FOOT}`
+      <p style="margin:16px 0 0;">${btn('Process in the admin panel', `${PORTAL}/uniforms/admin`)}</p>`,
+      'Sent automatically by the employee portal when an order is submitted.',
+    )
     const ok = await sendMail(tok, [LAUREL], [JUSTIN], `Uniform order — ${name}`, html)
     return new Response(JSON.stringify({ mailed: Number(ok) }), {
       status: 200,
@@ -226,20 +259,22 @@ Deno.serve(async (req: Request) => {
   const rows = items
     .map(
       (i) => `<tr>
-        <td style="padding:6px 14px 6px 0;border-bottom:1px solid #eee">${esc(i.item_name)}</td>
-        <td align="right" style="padding:6px 0;border-bottom:1px solid #eee">$${money(i.amount)}</td>
+        <td style="padding:6px 14px 6px 0;border-bottom:1px solid #e4e7ee;">${esc(i.item_name)}</td>
+        <td align="right" style="padding:6px 0;border-bottom:1px solid #e4e7ee;">$${money(i.amount)}</td>
       </tr>`,
     )
     .join('')
-  const html = `
-    <p><b>${esc(name)}</b> submitted a uniform reimbursement request for <b>$${money(total)}</b>.</p>
-    <table style="border-collapse:collapse;margin:10px 0 14px;min-width:360px">${rows}
-      <tr><td style="padding:8px 14px 0 0"><b>Total</b></td><td align="right" style="padding:8px 0 0"><b>$${money(total)}</b></td></tr>
+  const html = shell(
+    '',
+    `<p style="margin:0 0 10px;"><b>${esc(name)}</b> submitted a uniform reimbursement request for <b>$${money(total)}</b>.</p>
+    <table style="border-collapse:collapse;margin:4px 0 14px;min-width:360px;">${rows}
+      <tr><td style="padding:8px 14px 0 0;"><b>Total</b></td><td align="right" style="padding:8px 0 0;"><b>$${money(total)}</b></td></tr>
     </table>
-    ${order.notes ? `<p><b>Notes:</b> ${esc(order.notes)}</p>` : ''}
-    <p>The receipt photo and the approve / deny controls are in the
-    <a href="${PORTAL}/uniforms/admin">uniform admin panel</a>.</p>
-    ${FOOT}`
+    ${order.notes ? `<p style="margin:0 0 10px;"><b>Notes:</b> ${esc(order.notes)}</p>` : ''}
+    <p style="margin:0 0 10px;">The receipt photo and the approve / deny controls are in the admin panel.</p>
+    <p style="margin:16px 0 0;">${btn('Review in the admin panel', `${PORTAL}/uniforms/admin`)}</p>`,
+    'Sent automatically by the employee portal when a reimbursement is submitted.',
+  )
   const ok = await sendMail(tok, [ACCOUNTING], [JUSTIN], `Uniform reimbursement — ${name} — $${money(total)}`, html)
   return new Response(JSON.stringify({ mailed: Number(ok) }), {
     status: 200,
