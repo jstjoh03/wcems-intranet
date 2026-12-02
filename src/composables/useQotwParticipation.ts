@@ -180,6 +180,23 @@ export function useQotwParticipation() {
     return counts
   }
 
+  /** The accuracy race: correct ballots per shift. The caller supplies
+   *  the ballots and the correct option, so this stays inert until the
+   *  viewer has answer-key access. */
+  function shiftCorrectCountsFor(
+    questionId: string,
+    ballots: Record<string, number>,
+    correctOption: number,
+  ): Record<ShiftLetter, number> {
+    const counts: Record<ShiftLetter, number> = { A: 0, B: 0, C: 0 }
+    for (const [uid, idx] of Object.entries(ballots)) {
+      if (idx !== correctOption) continue
+      const s = shiftCredit(questionId, uid)
+      if (s) counts[s]++
+    }
+    return counts
+  }
+
   /** Consecutive answered questions, newest first. `questionIds` must
    *  be ordered current → oldest (published_at desc). */
   function streakFor(userId: string | null, questionIds: string[]): number {
@@ -194,5 +211,5 @@ export function useQotwParticipation() {
 
   const myId = computed(() => auth.appUser?.id ?? null)
 
-  return { ready, participantsFor, shiftCountsFor, streakFor, myId }
+  return { ready, participantsFor, shiftCountsFor, shiftCorrectCountsFor, streakFor, myId }
 }

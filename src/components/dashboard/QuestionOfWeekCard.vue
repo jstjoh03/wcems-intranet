@@ -88,19 +88,33 @@ const showReveal = computed(() => !!revealKey.value && answered.value)
 
 /* ── Shift race ─────────────────────────────────────────────────── */
 const SHIFTS: ShiftLetter[] = ['A', 'B', 'C']
+function topShift(r: Record<ShiftLetter, number>): ShiftLetter | null {
+  const max = Math.max(r.A, r.B, r.C)
+  if (max === 0) return null
+  const tops = SHIFTS.filter((s) => r[s] === max)
+  return tops.length === 1 ? tops[0] : null
+}
 const race = computed(() =>
   current.value ? part.shiftCountsFor(current.value.id) : { A: 0, B: 0, C: 0 },
 )
 const answeredCount = computed(() =>
   current.value ? part.participantsFor(current.value.id).size : 0,
 )
-const leader = computed<ShiftLetter | null>(() => {
-  const r = race.value
-  const max = Math.max(r.A, r.B, r.C)
-  if (max === 0) return null
-  const tops = SHIFTS.filter((s) => r[s] === max)
-  return tops.length === 1 ? tops[0] : null
+const leader = computed<ShiftLetter | null>(() => topShift(race.value))
+
+/* Two crowns (Justin, 2026-12-02): most answered AND most answered
+   correctly. The accuracy race needs the answer key, which RLS hands
+   over only once the viewer has answered — so it appears with the
+   reveal and never leaks the answer beforehand. */
+const correctRace = computed<Record<ShiftLetter, number> | null>(() => {
+  const q = current.value
+  const co = revealKey.value?.correctOption
+  if (!q || co == null) return null
+  return part.shiftCorrectCountsFor(q.id, votes.ballotsFor(q.id), co)
 })
+const correctLeader = computed<ShiftLetter | null>(() =>
+  correctRace.value ? topShift(correctRace.value) : null,
+)
 
 /* ── Streak ─────────────────────────────────────────────────────── */
 const recentIds = computed(() => recent.value.map((q) => q.id))
@@ -138,6 +152,7 @@ function weekLabel(iso: string | null): string {
 
       <template v-else>
         <h3 class="qw__prompt display">{{ current.prompt }}</h3>
+        <p class="qw__proto">Answers are based on the updated 2026 protocols.</p>
         <div class="qw__chips">
           <span v-if="streak > 0" class="qw__chip qw__chip--streak">
             <Flame :size="12" :stroke-width="2.2" />
@@ -204,7 +219,7 @@ function weekLabel(iso: string | null): string {
         <p v-if="revealKey?.teachingPoint" class="qw__reveal-teach">{{ revealKey.teachingPoint }}</p>
       </div>
 
-      <!-- Shift race -->
+      <!-- Shift race: most answered -->
       <div class="qw__race">
         <span class="qw__race-label"><Trophy :size="12" :stroke-width="2.2" /> Shift race</span>
         <span
@@ -215,7 +230,21 @@ function weekLabel(iso: string | null): string {
         >
           {{ s }} <b>{{ race[s] }}</b>
         </span>
-        <span v-if="leader" class="qw__race-lead-note">{{ leader }} Shift leads</span>
+        <span v-if="leader" class="qw__race-lead-note">{{ leader }} Shift — most answered</span>
+      </div>
+
+      <!-- Shift race: most answered correctly (appears with the reveal) -->
+      <div v-if="correctRace" class="qw__race">
+        <span class="qw__race-label"><Check :size="12" :stroke-width="2.4" /> Correct</span>
+        <span
+          v-for="s in SHIFTS"
+          :key="s"
+          class="qw__race-chip"
+          :class="{ 'qw__race-chip--lead': correctLeader === s }"
+        >
+          {{ s }} <b>{{ correctRace[s] }}</b>
+        </span>
+        <span v-if="correctLeader" class="qw__race-lead-note">{{ correctLeader }} Shift — most correct</span>
       </div>
 
       <!-- Answers / discussion -->
@@ -290,6 +319,12 @@ function weekLabel(iso: string | null): string {
   color: #fff;
   margin: 0 0 10px;
   text-wrap: balance;
+}
+.qw__proto {
+  margin: -4px 0 10px;
+  font-size: 11px;
+  font-style: italic;
+  color: oklch(1 0 0 / 0.6);
 }
 .qw__empty {
   font-size: 13px;
