@@ -54,39 +54,67 @@ onMounted(async () => {
   employmentByUser.value = map
 })
 
-const DEV_ROWS: PersonRow[] = [
-  { userId: 'dev-a', name: 'Colt Wright', shift: 'A', fullTime: true, level: 'EMT-P', items: ['ACLS — expired Nov 2, 2026', 'TX license — expires in 44d (Jan 15, 2027)'] },
-  { userId: 'dev-b', name: 'Brianna Pace', shift: 'B', fullTime: true, level: 'EMT-B', items: ['BLS Provider — no card on file'] },
-  { userId: 'dev-c', name: 'Memo Sanchez', shift: 'B', fullTime: true, level: 'EMT-P', items: [] },
-  { userId: 'dev-d', name: 'April Mancini', shift: null, fullTime: false, level: 'ADV EMT', items: ['TX Jurisprudence — required before Mar 1, 2027'] },
+interface ItemEntry {
+  userId: string
+  item: string
+  status: string
+  when: string | null
+}
+
+const DEV_PEOPLE = [
+  { userId: 'dev-a', name: 'Colt Wright', shift: 'A' as const, fullTime: true, level: 'EMT-P' },
+  { userId: 'dev-b', name: 'Brianna Pace', shift: 'B' as const, fullTime: true, level: 'EMT-B' },
+  { userId: 'dev-c', name: 'Memo Sanchez', shift: 'B' as const, fullTime: true, level: 'EMT-P' },
+  { userId: 'dev-d', name: 'April Mancini', shift: null, fullTime: false, level: 'ADV EMT' },
+]
+const DEV_ITEMS: ItemEntry[] = [
+  { userId: 'dev-a', item: 'ACLS', status: 'expired', when: '2026-11-02' },
+  { userId: 'dev-a', item: 'TX license', status: 'expires in 44d', when: '2027-01-15' },
+  { userId: 'dev-b', item: 'BLS Provider', status: 'no card on file', when: null },
+  { userId: 'dev-d', item: 'TX Jurisprudence', status: 'required before', when: '2027-03-01' },
 ]
 
-const allRows = computed<PersonRow[]>(() => {
-  if (auth.usingDevStub) return DEV_ROWS
-  /* Fold the queue person-first: every active person gets a row, with
-     their open items (if any) phrased "Item — status date". */
-  const itemsByUser = new Map<string, string[]>()
-  for (const g of queue.groups.value.filter((g) => REPORT_KEYS.includes(g.key))) {
-    for (const it of g.items) {
-      const line = `${it.item} — ${it.status}${it.when ? ` ${fmtWhen(it.when)}` : ''}`
-      const list = itemsByUser.get(it.person.userId) ?? []
-      list.push(line)
-      itemsByUser.set(it.person.userId, list)
-    }
-  }
+const peopleList = computed(() => {
+  if (auth.usingDevStub) return DEV_PEOPLE
   return clin.clinicalPeople.value
     .filter((p) => p.active && !p.record.pending)
     .map((p) => ({
       userId: p.userId,
       name: p.fullName,
-      shift: p.shift === 'A' || p.shift === 'B' || p.shift === 'C' ? p.shift : null,
+      shift: (p.shift === 'A' || p.shift === 'B' || p.shift === 'C' ? p.shift : null) as 'A' | 'B' | 'C' | null,
       fullTime: (employmentByUser.value[p.userId] ?? 'full_time') === 'full_time',
       level: p.record.certLevel ?? '',
-      items: itemsByUser.get(p.userId) ?? [],
     }))
 })
 
+const itemEntries = computed<ItemEntry[]>(() => {
+  if (auth.usingDevStub) return DEV_ITEMS
+  const out: ItemEntry[] = []
+  for (const g of queue.groups.value.filter((g) => REPORT_KEYS.includes(g.key))) {
+    for (const it of g.items) {
+      out.push({ userId: it.person.userId, item: it.item, status: it.status, when: it.when })
+    }
+  }
+  return out
+})
+
+function itemLine(e: ItemEntry): string {
+  return `${e.item} — ${e.status}${e.when ? ` ${fmtWhen(e.when)}` : ''}`
+}
+
+const allRows = computed<PersonRow[]>(() => {
+  const itemsByUser = new Map<string, string[]>()
+  for (const e of itemEntries.value) {
+    const list = itemsByUser.get(e.userId) ?? []
+    list.push(itemLine(e))
+    itemsByUser.set(e.userId, list)
+  }
+  return peopleList.value.map((p) => ({ ...p, items: itemsByUser.get(p.userId) ?? [] }))
+})
+
 const issuesOnly = ref(true)
+/** 'person': shifts hold people. 'cert': certifications hold people. */
+const mode = ref<'person' | 'cert'>('person')
 
 /* ── Per-row edits ────────────────────────────────────────────────── */
 const edits = reactive<Record<string, { include: boolean; note: string }>>({})
@@ -118,28 +146,99 @@ const groups = computed<Array<{ title: string; rows: PersonRow[] }>>(() => {
   ].filter((g) => g.rows.length > 0)
 })
 
+/* ── By-cert view: one section per certification/item ─────────────── */
+interface CertRow {
+  key: string
+  userId: string
+  name: string
+  level: string
+  status: string
+  when: string | null
+}
+const certEdits = reactive<Record<string, { include: boolean; note: string }>>({})
+function certEditFor(r: CertRow) {
+  if (!certEdits[r.key]) certEdits[r.key] = { include: true, note: '' }
+  return certEdits[r.key]
+}
+
+const certGroups = computed<Array<{ title: string; rows: CertRow[]; pct: number }>>(() => {
+  const personById = new Map(peopleList.value.map((p) => [p.userId, p]))
+  const byItem = new Map<string, CertRow[]>()
+  for (const e of itemEntries.value) {
+    const p = personById.get(e.userId)
+    if (!p) continue
+    const levelBits = [p.level || '—']
+    if (p.fullTime && p.shift) levelBits.push(`Shift ${p.shift}`)
+    else if (!p.fullTime) levelBits.push('PT/Vol')
+    const row: CertRow = {
+      key: `${e.userId}|${e.item}`,
+      userId: e.userId,
+      name: p.name,
+      level: levelBits.join(' · '),
+      status: `${e.status}${e.when ? ` ${fmtWhen(e.when)}` : ''}`,
+      when: e.when,
+    }
+    const list = byItem.get(e.item) ?? []
+    list.push(row)
+    byItem.set(e.item, list)
+  }
+  const total = peopleList.value.length
+  return [...byItem.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([item, rows]) => {
+      const affected = new Set(rows.map((r) => r.userId)).size
+      return {
+        title: item,
+        pct: total > 0 ? Math.round(((total - affected) / total) * 100) : 100,
+        rows: rows.sort(
+          (a, b) =>
+            (a.when ?? '9999').localeCompare(b.when ?? '9999') || a.name.localeCompare(b.name),
+        ),
+      }
+    })
+})
+
 const includedCount = computed(() =>
-  groups.value.reduce((n, g) => n + g.rows.filter((r) => editFor(r).include).length, 0),
+  mode.value === 'cert'
+    ? certGroups.value.reduce((n, g) => n + g.rows.filter((r) => certEditFor(r).include).length, 0)
+    : groups.value.reduce((n, g) => n + g.rows.filter((r) => editFor(r).include).length, 0),
 )
 
 /* ── PDF ──────────────────────────────────────────────────────────── */
 const busy = ref(false)
 async function buildPdf() {
-  const pdfGroups: CertComplianceGroup[] = groups.value
-    .map((g) => ({
-      title: g.title,
-      rows: g.rows
-        .filter((r) => editFor(r).include)
-        .map((r) => ({
-          name: r.name,
-          level: r.level,
-          items: r.items,
-          note: editFor(r).note.trim(),
-        })),
-    }))
-    .filter((g) => g.rows.length > 0)
+  const pdfGroups: CertComplianceGroup[] =
+    mode.value === 'cert'
+      ? certGroups.value
+          .map((g) => ({
+            title: g.title,
+            pct: g.pct,
+            rows: g.rows
+              .filter((r) => certEditFor(r).include)
+              .map((r) => ({
+                name: r.name,
+                level: r.level,
+                items: [r.status],
+                note: certEditFor(r).note.trim(),
+              })),
+          }))
+          .filter((g) => g.rows.length > 0)
+      : groups.value
+          .map((g) => ({
+            title: g.title,
+            rows: g.rows
+              .filter((r) => editFor(r).include)
+              .map((r) => ({
+                name: r.name,
+                level: r.level,
+                items: r.items,
+                note: editFor(r).note.trim(),
+              })),
+          }))
+          .filter((g) => g.rows.length > 0)
   return generateCertComplianceReportPdf({
     issuesOnly: issuesOnly.value,
+    mode: mode.value,
     totals: totals.value,
     groups: pdfGroups,
     comments: comments.value,
@@ -189,7 +288,21 @@ const denied = computed(
 
       <div class="ccr__bar">
         <span class="ccr__stat"><b>{{ totals.compliant }}</b> of <b>{{ totals.people }}</b> fully compliant · <b>{{ includedCount }}</b> on the report</span>
-        <label class="ccr__toggle">
+        <div class="ccr__modes" role="group" aria-label="Group rows by">
+          <button
+            type="button"
+            class="ccr__mode"
+            :class="{ 'ccr__mode--on': mode === 'person' }"
+            @click="mode = 'person'"
+          >By person</button>
+          <button
+            type="button"
+            class="ccr__mode"
+            :class="{ 'ccr__mode--on': mode === 'cert' }"
+            @click="mode = 'cert'"
+          >By cert</button>
+        </div>
+        <label v-if="mode === 'person'" class="ccr__toggle">
           <input v-model="issuesOnly" type="checkbox" />
           Issues only
         </label>
@@ -204,11 +317,47 @@ const denied = computed(
       </div>
 
       <div v-if="!clin.ready.value && !auth.usingDevStub" class="ccr__empty">Loading the board…</div>
-      <div v-else-if="groups.length === 0" class="ccr__empty">
-        {{ issuesOnly ? 'Nobody has open certification or compliance items.' : 'No tracked personnel.' }}
+      <div v-else-if="(mode === 'person' ? groups : certGroups).length === 0" class="ccr__empty">
+        {{ mode === 'cert' || issuesOnly ? 'Nobody has open certification or compliance items.' : 'No tracked personnel.' }}
       </div>
 
-      <section v-for="g in groups" :key="g.title" class="ccr__group">
+      <!-- By cert: one section per certification, affected people inside -->
+      <template v-if="mode === 'cert'">
+        <section v-for="g in certGroups" :key="g.title" class="ccr__group">
+          <div class="ccr__group-hd">
+            <span class="ccr__group-title">{{ g.title }}</span>
+            <span class="ccr__group-n">{{ g.rows.length }} open · {{ g.pct }}% compliant</span>
+          </div>
+          <div class="ccr__scroll">
+            <table class="ccr__table">
+              <thead>
+                <tr>
+                  <th class="ccr__th ccr__th--inc" title="Include on the report"></th>
+                  <th class="ccr__th">Name</th>
+                  <th class="ccr__th">Level</th>
+                  <th class="ccr__th">Status</th>
+                  <th class="ccr__th">Report note</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="r in g.rows" :key="r.key" :class="{ 'ccr__row--off': !certEditFor(r).include }">
+                  <td class="ccr__inc">
+                    <input v-model="certEditFor(r).include" type="checkbox" :aria-label="`Include ${r.name}`" />
+                  </td>
+                  <td class="ccr__name">{{ r.name }}</td>
+                  <td class="ccr__level">{{ r.level }}</td>
+                  <td class="ccr__items">{{ r.status }}</td>
+                  <td class="ccr__edit">
+                    <input v-model="certEditFor(r).note" type="text" class="ccr__input" placeholder="Optional note" />
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </template>
+
+      <section v-for="g in (mode === 'person' ? groups : [])" :key="g.title" class="ccr__group">
         <div class="ccr__group-hd">
           <span class="ccr__group-title">{{ g.title }}</span>
           <span class="ccr__group-n">{{ g.rows.length }}</span>
@@ -283,6 +432,24 @@ const denied = computed(
 }
 .ccr__stat { font-size: 13px; color: var(--color-ink-soft); }
 .ccr__stat b { color: var(--color-ink); }
+.ccr__modes {
+  display: inline-flex;
+  border: 1px solid var(--color-line);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.ccr__mode {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-ink-soft);
+  background: var(--color-surface);
+  border: none;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.ccr__mode + .ccr__mode { border-left: 1px solid var(--color-line); }
+.ccr__mode--on { background: var(--color-ink); color: var(--color-surface); }
 .ccr__toggle {
   display: inline-flex;
   align-items: center;

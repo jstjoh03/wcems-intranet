@@ -50,11 +50,17 @@ export interface CertComplianceRow {
 
 export interface CertComplianceGroup {
   title: string
+  /** By-cert mode: % of tracked personnel compliant with this item. */
+  pct?: number | null
   rows: CertComplianceRow[]
 }
 
 export interface CertCompliancePdfInput {
   issuesOnly: boolean
+  /** 'person' (default): sections are shifts, rows are people with all
+   *  their items. 'cert': sections are certifications, rows are the
+   *  affected people with that item's status (Justin, 2026-12-02). */
+  mode?: 'person' | 'cert'
   totals: { people: number; compliant: number }
   groups: CertComplianceGroup[]
   comments?: string | null
@@ -149,7 +155,12 @@ export async function generateCertComplianceReportPdf(
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(8.5)
   doc.setTextColor(...INK_SOFT)
-  const scope = input.issuesOnly ? 'showing people with open items only' : 'all tracked personnel'
+  const byCert = input.mode === 'cert'
+  const scope = byCert
+    ? 'grouped by certification'
+    : input.issuesOnly
+      ? 'showing people with open items only'
+      : 'all tracked personnel'
   doc.text(
     `${input.totals.compliant} of ${input.totals.people} fully compliant  ·  ${scope}`,
     MARGIN,
@@ -168,7 +179,9 @@ export async function generateCertComplianceReportPdf(
     doc.setTextColor(...INK_SOFT)
     doc.text('NAME', C_NAME, y, { charSpace: 0.6 })
     doc.text('LEVEL', C_LEVEL, y, { charSpace: 0.6 })
-    doc.text('CERTIFICATION & COMPLIANCE ITEMS', C_ITEMS, y, { charSpace: 0.6 })
+    doc.text(byCert ? 'STATUS' : 'CERTIFICATION & COMPLIANCE ITEMS', C_ITEMS, y, {
+      charSpace: 0.6,
+    })
     y += 5
     doc.setDrawColor(...NAVY)
     doc.setLineWidth(0.8)
@@ -183,11 +196,18 @@ export async function generateCertComplianceReportPdf(
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(9)
     doc.setTextColor(...NAVY)
-    doc.text(pdfSafe(group.title.toUpperCase()), MARGIN, y, { charSpace: 0.8 })
+    const titleUp = pdfSafe(group.title.toUpperCase())
+    doc.text(titleUp, MARGIN, y, { charSpace: 0.8 })
+    /* Width measured at the title's own font + its charSpace. */
+    const titleW = doc.getTextWidth(titleUp) + titleUp.length * 0.8
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(8)
     doc.setTextColor(...INK_SOFT)
-    doc.text(`${group.rows.length}`, MARGIN + doc.getTextWidth(group.title.toUpperCase()) + 14, y)
+    const headNote =
+      group.pct === null || group.pct === undefined
+        ? `${group.rows.length}`
+        : `${group.rows.length} open  ·  ${group.pct}% compliant`
+    doc.text(headNote, MARGIN + titleW + 14, y)
     y += 6
     doc.setDrawColor(...GOLD)
     doc.setLineWidth(1)
@@ -195,6 +215,7 @@ export async function generateCertComplianceReportPdf(
     y += 14
     tableHead()
 
+    let rowNo = 0
     for (const row of group.rows) {
       const nameLines = doc.splitTextToSize(pdfSafe(row.name), 132) as string[]
       const itemText = row.items.length ? row.items : ['Compliant — nothing outstanding']
@@ -209,6 +230,13 @@ export async function generateCertComplianceReportPdf(
       const pageBefore = page
       needRoom(rowH + 4)
       if (page !== pageBefore) tableHead()
+
+      /* Zebra striping — same read aid as the builder table. */
+      if (rowNo % 2 === 0) {
+        doc.setFillColor(245, 246, 250)
+        doc.rect(MARGIN, y - 8, W - MARGIN * 2, lines * 9.5 + 5, 'F')
+      }
+      rowNo += 1
 
       const compliant = row.items.length === 0
       doc.setFont('helvetica', 'bold')
