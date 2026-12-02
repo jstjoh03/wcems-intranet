@@ -38,6 +38,15 @@ const submitError = ref('')
 const sizePrompt = ref<CartItem | null>(null)
 
 function addToCart(name: string, url: string | null, opts: { image?: string | null; price?: number | null; jacket?: boolean } = {}) {
+  /* Tapping a card that's already in the request bumps its quantity —
+     repeated taps once produced three separate size-less lines
+     (Ratsamy, first live order, 2026-12-02). */
+  const dup = cart.value.find((i) => i.item_name === name && i.item_url === url)
+  if (dup) {
+    dup.qty = Math.min(99, (dup.qty || 1) + 1)
+    sizePrompt.value = dup
+    return
+  }
   const item: CartItem = {
     key: keyN++, item_name: name, item_url: url,
     image: opts.image ?? null, price: opts.price ?? null,
@@ -95,12 +104,22 @@ function addManual() {
 const estTotal = computed(() => cart.value.reduce((s, i) => s + (i.price ?? 0) * i.qty, 0))
 const hasUnpriced = computed(() => cart.value.some((i) => i.price === null))
 
+/* Laurel places the orders from these emails — a line without a size
+   or quantity isn't actionable, so both are required on every item. */
+const triedSubmit = ref(false)
+const lineInvalid = (i: CartItem) => !i.size.trim() || !(Number(i.qty) >= 1)
+
 async function submit() {
   if (!cart.value.length || submitting.value) return
+  if (cart.value.some(lineInvalid)) {
+    triedSubmit.value = true
+    submitError.value = 'Enter a size and quantity for every item before submitting.'
+    return
+  }
   submitting.value = true
   submitError.value = ''
   const err = await uni.submitOrder(
-    cart.value.map((i) => ({ item_name: i.item_name, item_url: i.item_url, size: i.size || null, qty: i.qty, is_jacket: i.is_jacket })),
+    cart.value.map((i) => ({ item_name: i.item_name, item_url: i.item_url, size: i.size.trim(), qty: i.qty, is_jacket: i.is_jacket })),
     notes.value,
   )
   submitting.value = false
@@ -112,6 +131,7 @@ function resetForm() {
   notes.value = ''
   submitted.value = false
   submitError.value = ''
+  triedSubmit.value = false
 }
 
 /* Request-an-item (to the approved list) */
@@ -246,8 +266,8 @@ async function sendItemRequest() {
               <a v-if="i.item_url" :href="i.item_url" target="_blank" rel="noopener" class="ush__cart-link">View on Galls</a>
             </div>
             <div class="ush__cart-fields">
-              <input v-model="i.size" type="text" class="ush__input ush__input--size" placeholder="Size" @focus="sizePrompt = i" />
-              <input v-model.number="i.qty" type="number" min="1" max="99" class="ush__input ush__input--qty" aria-label="Quantity" />
+              <input v-model="i.size" type="text" class="ush__input ush__input--size" :class="{ 'ush__input--invalid': triedSubmit && !i.size.trim() }" placeholder="Size *" @focus="sizePrompt = i" />
+              <input v-model.number="i.qty" type="number" min="1" max="99" class="ush__input ush__input--qty" :class="{ 'ush__input--invalid': triedSubmit && !(Number(i.qty) >= 1) }" aria-label="Quantity" />
             </div>
             <span v-if="i.price != null" class="ush__cart-price">${{ fmtMoney(i.price * i.qty) }}</span>
             <button type="button" class="ush__cart-remove" :aria-label="`Remove ${i.item_name}`" @click="removeItem(i.key)">
@@ -360,6 +380,7 @@ async function sendItemRequest() {
 .ush__input:focus { outline: none; border-color: var(--color-ink); }
 .ush__input--size { width: 90px; }
 .ush__input--qty { width: 56px; text-align: center; }
+.ush__input--invalid { border-color: #b3261e; background: color-mix(in oklab, #b3261e 6%, var(--color-surface)); }
 .ush__textarea {
   font: inherit; font-size: 13px; color: var(--color-ink); background: var(--color-surface);
   border: 1px solid var(--color-line); border-radius: 2px; padding: 8px 10px; width: 100%; resize: vertical; margin-top: 10px;
