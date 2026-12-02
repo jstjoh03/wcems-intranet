@@ -47,7 +47,7 @@ function icon(): string {
     case 'untracked':
       return '–'
     default:
-      return '·'
+      return '' // pending: an empty circle reads as "to do"
   }
 }
 </script>
@@ -67,7 +67,7 @@ function icon(): string {
     <span v-else class="gate__ic" :class="`gate__ic--${item.status}`">{{ icon() }}</span>
 
     <span class="gate__label">
-      {{ item.label }}
+      <span class="gate__name">{{ item.label }}</span>
       <span v-if="item.hint" class="gate__hint">{{ item.hint }}</span>
     </span>
 
@@ -99,9 +99,9 @@ function icon(): string {
 <style scoped>
 .gate {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
-  padding: 7px 0;
+  padding: 8px 0;
   border-bottom: 1px solid var(--color-line-soft);
   font-size: 13px;
   color: var(--color-ink);
@@ -114,6 +114,7 @@ function icon(): string {
 }
 .gate__ic {
   flex-shrink: 0;
+  margin-top: 1px;
   width: 20px;
   height: 20px;
   border-radius: 999px;
@@ -149,10 +150,22 @@ button.gate__ic:hover {
 .gate__label {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
+.gate__name {
+  font-weight: 550;
+  line-height: 1.35;
+}
+.gate--untracked .gate__name {
+  font-weight: 450;
+}
+/* The hint sits on its own line — inline it crowded long labels
+   ("open book: protocol book + Handtevy · 2 hr 30 min · 85%"). */
 .gate__hint {
-  margin-left: 6px;
   font-size: 11px;
+  line-height: 1.4;
   color: var(--color-muted-soft);
 }
 /* Portal sans everywhere — the mono evidence values read as a
@@ -163,6 +176,7 @@ button.gate__ic:hover {
   font-variant-numeric: tabular-nums;
   color: var(--color-muted);
   white-space: nowrap;
+  margin-top: 3px;
 }
 .gate__input {
   width: 90px;

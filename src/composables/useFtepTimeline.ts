@@ -1,4 +1,4 @@
-import { useSchedule, todayCentralIso, type TimeSegment } from '@/composables/useSchedule'
+import { useSchedule, todayCentralIso, platoonFor, type TimeSegment } from '@/composables/useSchedule'
 import { usePipeline } from '@/composables/usePipeline'
 import { useFtep } from '@/composables/useFtep'
 import { useFtepDayOverrides } from '@/composables/useFtepDayOverrides'
@@ -33,6 +33,11 @@ export interface FtepDayRow {
   ftoNames: string[]
   /** false = worked without an FTO — shown, but doesn't count. */
   counts: boolean
+  /** Counted because the trainee covered the medic seat on their own
+   *  scheduled rotation day (Chief filled an open spot with them) —
+   *  no FTO aboard, but progress shouldn't stall (Justin, 2026-12-02).
+   *  Overtime pickups on an off-platoon day and events never credit. */
+  coveredMedic: boolean
   future: boolean
   dor: 'submitted' | 'missing' | 'upcoming'
   /** The matching counting DOR (±1 day — 24-hr shifts), for the ledger link. */
@@ -243,6 +248,14 @@ export async function buildFtepTimeline(
     if (cur) cur.segs.push(s)
     else byDate.set(s.dateIso, { unitId: s.unitId!, segs: [s] })
   }
+  /* Covering the medic seat on the trainee's OWN rotation day counts
+     even with no FTO aboard: the Chief moving a trainee to fill an
+     open paramedic spot must not stall their day count (Justin,
+     2026-12-02 — happened to Dennis Ho). The platoon test is the
+     overtime guard: a pickup on an off-platoon day never credits, and
+     events/time-off/student rows are already filtered out above. */
+  const traineeShift = sched.personById.value.get(person.userId)?.shift ?? null
+  const MEDIC_SEAT = /paramedic|medic|aic/i
   const dayRows: FtepDayRow[] = [...byDate.entries()]
     .map(([dateIso, d]) => {
       const ftos = new Map<string, string>()
@@ -253,13 +266,19 @@ export async function buildFtepTimeline(
           ftos.set(o.userId, sched.personById.value.get(o.userId)?.fullName ?? 'FTO')
         }
       }
+      const coveredMedic =
+        ftos.size === 0 &&
+        traineeShift !== null &&
+        platoonFor(dateIso) === traineeShift &&
+        d.segs.some((s) => s.unitId && MEDIC_SEAT.test(s.source))
       const future = dateIso > today
       const dorReport = future ? null : dorNearDate(dateIso)
       return {
         dateIso,
         unitCode: unitById.get(d.unitId)?.code ?? '',
         ftoNames: [...ftos.values()],
-        counts: ftos.size > 0,
+        counts: ftos.size > 0 || coveredMedic,
+        coveredMedic,
         future,
         dor: future ? ('upcoming' as const) : dorReport ? ('submitted' as const) : ('missing' as const),
         dorReportId: dorReport?.id ?? null,
@@ -290,6 +309,7 @@ export async function buildFtepTimeline(
         unitCode: '',
         ftoNames: [],
         counts: true,
+        coveredMedic: false,
         future: false,
         dor: dorReport ? 'submitted' : 'missing',
         dorReportId: dorReport?.id ?? null,

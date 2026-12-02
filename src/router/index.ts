@@ -391,6 +391,11 @@ const routes: RouteRecordRaw[] = [
     name: 'clinical-ftep-recommendation',
     component: () => import('@/views/clinical/FtepRecommendationView.vue'),
   },
+  {
+    path: '/clinical/credential-checklist/:transition',
+    name: 'clinical-credential-checklist-print',
+    component: () => import('@/views/clinical/CredentialChecklistPrintView.vue'),
+  },
   /* Skills Day: adaptive — station runner + live board for
      evaluators (admins/supervisors/FTOs/grants), own results for
      candidates. RLS enforces the write rules server-side. */

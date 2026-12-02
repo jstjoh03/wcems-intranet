@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { ChevronDown, FileText, Check } from 'lucide-vue-next'
+import { ChevronDown, FileText, Check, Printer } from 'lucide-vue-next'
 import ClinicalMessageThread from '@/components/clinical/ClinicalMessageThread.vue'
 import FtepPhaseStepper from '@/components/clinical/FtepPhaseStepper.vue'
 import PipelineGateRow from '@/components/pipeline/PipelineGateRow.vue'
@@ -592,7 +592,7 @@ const menuOpen = ref(false)
             <tr v-for="d in ledger.past" :key="d.dateIso" :class="{ 'tc__mutrow': !d.counts }">
               <td class="tc__dd">{{ fmt(d.dateIso) }}</td>
               <td>{{ d.unitCode || (d.overridden ? 'manual' : '—') }}</td>
-              <td>{{ d.ftoNames.length ? `FTO ${d.ftoNames.join(', ')}` : 'no FTO aboard' }}</td>
+              <td>{{ d.ftoNames.length ? `FTO ${d.ftoNames.join(', ')}` : d.coveredMedic ? 'covered the medic seat' : 'no FTO aboard' }}</td>
               <td>
                 <button v-if="d.dorReportId" type="button" class="tc__lnk" :disabled="pdfBusy" @click="viewDor(d.dorReportId)">
                   DOR{{ d.dorDayNo ? ` #${d.dorDayNo}` : '' }}
@@ -649,8 +649,10 @@ const menuOpen = ref(false)
         </table>
       </div>
       <div class="tc__note">
-        A date counts when an FTO is aboard. Exclude one (e.g. rode as a third) or count an edge
-        case — totals and the eligibility projection recompute.
+        A date counts when an FTO is aboard, or when the trainee covered the medic seat on their
+        scheduled rotation day (filling an open spot doesn't stall progress — overtime pickups and
+        events never credit). Exclude one (e.g. rode as a third) or count an edge case — totals and
+        the eligibility projection recompute.
       </div>
     </div>
 
@@ -664,8 +666,22 @@ const menuOpen = ref(false)
          A/B/C sections; automated rows verify themselves. -->
     <div v-if="openBlock === 'needs'" class="tc__block" @click.stop>
       <div class="tc__needs-hd">
-        Credentialing checklist<template v-if="activeTransition"> — {{ TRANSITIONS[activeTransition].label }}</template>
-        <span v-if="canEdit" class="tc__needs-sub">this is the working list — exams, mega codes, counts, averages and signatures check themselves; tap the circle for the paper-only items</span>
+        <div class="tc__needs-hd-row">
+          <span>Credentialing checklist<template v-if="activeTransition"> — {{ TRANSITIONS[activeTransition].label }}</template></span>
+          <a
+            v-if="activeTransition"
+            :href="`/clinical/credential-checklist/${activeTransition}`"
+            target="_blank"
+            rel="noopener"
+            class="tc__print"
+          >
+            <Printer :size="12" /> Print the paper checklist
+          </a>
+        </div>
+        <span v-if="canEdit" class="tc__needs-sub">
+          Exams, mega codes, counts, averages and signatures check themselves.
+          Tap a circle to mark the paper-only items.
+        </span>
       </div>
       <p v-if="gateError" class="tc__gate-err">{{ gateError }}</p>
       <template v-if="gateItems.length">
@@ -901,12 +917,19 @@ const menuOpen = ref(false)
   text-transform: none; color: var(--color-muted-soft); margin-top: 1px;
 }
 .tc__gate-err { font-size: 12px; color: oklch(0.5 0.16 30); margin: 2px 0 6px; }
-.tc__sec {
-  font-size: 10px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
-  color: var(--color-brand-700); margin: 10px 0 2px;
-  padding-top: 6px; border-top: 1px solid var(--color-line-soft);
+.tc__needs-hd-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.tc__print {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11px; font-weight: 650; color: var(--color-ink-soft);
+  text-decoration: none; white-space: nowrap;
 }
-.tc__sec:first-of-type { margin-top: 4px; border-top: 0; padding-top: 0; }
+.tc__print:hover { color: var(--color-brand-700); text-decoration: underline; text-underline-offset: 3px; }
+.tc__sec {
+  font-size: 10.5px; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase;
+  color: var(--color-brand-800); margin: 14px 0 3px;
+  padding-bottom: 4px; border-bottom: 2px solid var(--color-brand-800);
+}
+.tc__sec:first-of-type { margin-top: 8px; }
 .tc__pets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
 .tc__pets-lbl {
   flex-basis: 100%; font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em;
