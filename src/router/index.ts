@@ -473,6 +473,17 @@ const routes: RouteRecordRaw[] = [
     name: 'uniforms-admin',
     component: () => import('@/views/uniforms/UniformAdminView.vue'),
   },
+  /* Approve/Deny landing for add-item request emails. Public: the
+     Chief clicks from Outlook with no session — the single-use token
+     in the URL is the auth, verified server-side. Chromeless like
+     /signin; Supabase can't serve this page itself (functions' HTML
+     is sandboxed to text/plain on *.supabase.co). */
+  {
+    path: '/uniform-decide',
+    name: 'uniform-decide',
+    component: () => import('@/views/uniforms/UniformDecideView.vue'),
+    meta: { public: true, chromeless: true },
+  },
   /* ── Event equipment check-out (chain of custody) ────────────────
      In the masthead + drawer nav and the mobile dashboard strip.
      The board, check-out records, and item pages are open to everyone

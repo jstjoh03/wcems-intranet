@@ -129,7 +129,11 @@ Deno.serve(async (req: Request) => {
       .update({ decide_token_hash: await sha256Hex(raw) })
       .eq('id', id)
 
-    const decide = `${SUPABASE_URL}/functions/v1/uniform-request-decide?id=${id}&token=${raw}`
+    /* Buttons land on the portal's public /uniform-decide page, which
+       calls uniform-request-decide. Links must NOT point at the
+       function directly: Supabase sandboxes HTML from *.supabase.co
+       function URLs into text/plain (anti-phishing). */
+    const decide = `${PORTAL}/uniform-decide?id=${id}&token=${raw}`
     const btn = (label: string, url: string, color: string) =>
       `<a href="${url}" style="display:inline-block;padding:12px 28px;margin:4px 10px 4px 0;background:${color};color:#fff;text-decoration:none;border-radius:4px;font-weight:700">${label}</a>`
 
@@ -144,8 +148,9 @@ Deno.serve(async (req: Request) => {
         ${btn('Approve — add to the list', `${decide}&action=approve&who=chief`, '#1d6b3a')}
         ${btn('Deny', `${decide}&action=deny&who=chief`, '#8a2b2b')}
       </p>
-      <p style="color:#666;font-size:13px">Approving adds it to the approved list in the portal immediately —
-      nothing else to do. The first decision wins; the links then expire.</p>
+      <p style="color:#666;font-size:13px">Either button opens a small confirmation page. Approving adds the
+      item to the approved list in the portal immediately — nothing else to do. The first decision
+      wins; the links then expire.</p>
       ${FOOT}`
 
     const htmlJustin = html.replaceAll('&who=chief', '&who=justin')

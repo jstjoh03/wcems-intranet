@@ -1,16 +1,24 @@
-// uniform-request-decide — the Approve / Deny links in the
-// add-an-item emails land here (Justin, 2026-12-02).
+// uniform-request-decide — JSON API behind the portal's /uniform-decide
+// page (Justin, 2026-12-02).
+//
+// The Approve / Deny buttons in the add-an-item emails link to
+// https://employee.wallercountyems.com/uniform-decide, a public portal
+// route that renders the confirm UI and calls this function. The
+// function itself cannot serve that page: Supabase's gateway rewrites
+// HTML from *.supabase.co function URLs to text/plain with a sandbox
+// CSP (anti-phishing), which we found out live on cutover day.
 //
 // Deployed with verify_jwt OFF: the Chief clicks a link in Outlook,
 // no portal session involved. Auth is the single-use token minted by
 // uniform-mail — only its sha-256 is stored on the request row.
 //
-// Link scanners (Outlook SafeLinks) prefetch GETs, so the first GET
-// never decides anything: it renders a small branded page with one
-// Confirm button, and only the confirmed GET executes. Approve
-// inserts the item into uniform_approved_items (it appears in the
-// portal picker immediately); the requester gets a push either way.
-// First decision wins; later clicks see who decided.
+// POST {id, token, mode:'peek'}             → request details for the page
+// POST {id, token, mode:'decide', action, who} → claim + act
+// Link scanners only GET, and a GET decides nothing here; the decision
+// is a user click on the portal page. First decision wins; later
+// clicks learn who decided. Approve inserts into uniform_approved_items
+// (it appears in the portal picker immediately); the requester gets a
+// push either way.
 //
 // Secrets already set: VAPID_*.
 
@@ -37,27 +45,17 @@ const WHO_NAMES: Record<string, string> = {
   justin: 'Justin St. John',
 }
 
-function esc(s: unknown): string {
-  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
 
-function page(title: string, body: string, tone: 'ok' | 'warn' | 'err' = 'ok'): Response {
-  const color = tone === 'ok' ? '#1d6b3a' : tone === 'warn' ? '#996c15' : '#8a2b2b'
-  return new Response(
-    `<!doctype html><html><head><meta charset="utf-8">
-     <meta name="viewport" content="width=device-width, initial-scale=1">
-     <meta name="robots" content="noindex"><title>${esc(title)}</title></head>
-     <body style="margin:0;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;background:#f3f4f7">
-     <div style="max-width:460px;margin:60px auto;padding:0 20px">
-       <div style="background:#fff;border:1px solid #d9dce3;border-top:4px solid ${color};border-radius:6px;padding:28px 26px">
-         <p style="margin:0 0 4px;font-size:11px;letter-spacing:.14em;color:#6a7080">WALLER COUNTY EMS · UNIFORM PROGRAM</p>
-         <h1 style="margin:0 0 12px;font-size:20px;color:#1a2238">${esc(title)}</h1>
-         ${body}
-       </div>
-       <p style="color:#9aa0ad;font-size:12px;text-align:center;margin-top:14px">Employee portal · automated page</p>
-     </div></body></html>`,
-    { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } },
-  )
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', ...CORS },
+  })
 }
 
 async function sha256Hex(s: string): Promise<string> {
@@ -67,15 +65,22 @@ async function sha256Hex(s: string): Promise<string> {
 
 // @ts-expect-error Deno.serve in Edge Runtime
 Deno.serve(async (req: Request) => {
-  const url = new URL(req.url)
-  const id = url.searchParams.get('id') ?? ''
-  const token = url.searchParams.get('token') ?? ''
-  const action = url.searchParams.get('action') ?? ''
-  const who = url.searchParams.get('who') ?? ''
-  const confirmed = url.searchParams.get('confirm') === '1'
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
+  if (req.method !== 'POST') return json({ ok: false, error: 'method_not_allowed' }, 405)
 
-  if (!id || !token || !['approve', 'deny'].includes(action)) {
-    return page('Link not valid', `<p style="color:#444">This link is incomplete. Use the buttons from the request email.</p>`, 'err')
+  let id = '', token = '', mode = '', action = '', who = ''
+  try {
+    const b = (await req.json()) as Record<string, string | undefined>
+    id = b.id ?? ''
+    token = b.token ?? ''
+    mode = b.mode ?? ''
+    action = b.action ?? ''
+    who = b.who ?? ''
+  } catch {
+    return json({ ok: false, error: 'invalid_json' }, 400)
+  }
+  if (!id || !token || !['peek', 'decide'].includes(mode)) {
+    return json({ ok: false, error: 'invalid_link' }, 400)
   }
 
   const supabase = createClient(SUPABASE_URL, SERVICE_ROLE_KEY)
@@ -86,36 +91,23 @@ Deno.serve(async (req: Request) => {
     .maybeSingle()
 
   if (!r || !r.decide_token_hash || (await sha256Hex(token)) !== r.decide_token_hash) {
-    return page('Link not valid', `<p style="color:#444">This link doesn't match an open request. It may have been revoked.</p>`, 'err')
+    return json({ ok: false, error: 'invalid_link' }, 404)
   }
 
-  if (r.status !== 'pending') {
-    const when = r.decided_at
-      ? new Date(r.decided_at).toLocaleString('en-US', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-      : ''
-    return page(
-      'Already decided',
-      `<p style="color:#444"><b>${esc(r.item_name)}</b> was already ${r.status}
-       ${r.decided_by ? `by ${esc(r.decided_by)}` : ''}${when ? ` on ${when}` : ''}. Nothing more to do.</p>`,
-      'warn',
-    )
+  if (mode === 'peek' || r.status !== 'pending') {
+    return json({
+      ok: true,
+      status: r.status,
+      item_name: r.item_name,
+      item_url: r.item_url,
+      reason: r.reason,
+      requested_by_name: r.requested_by_name,
+      decided_by: r.decided_by,
+      decided_at: r.decided_at,
+    })
   }
 
-  // First GET is never the decision — scanners prefetch links.
-  if (!confirmed) {
-    const confirmUrl = `${url.pathname}?id=${id}&token=${token}&action=${action}&who=${who}&confirm=1`
-    const verb = action === 'approve' ? 'Approve' : 'Deny'
-    const color = action === 'approve' ? '#1d6b3a' : '#8a2b2b'
-    return page(
-      `${verb} this item?`,
-      `<p style="color:#444;margin:0 0 6px"><b>${esc(r.item_name)}</b></p>
-       ${r.item_url ? `<p style="margin:0 0 6px"><a href="${esc(r.item_url)}" style="font-size:13px">${esc(r.item_url)}</a></p>` : ''}
-       <p style="color:#666;font-size:13px;margin:0 0 18px">Requested by ${esc(r.requested_by_name)}${r.reason ? ` — “${esc(r.reason)}”` : ''}</p>
-       <a href="${confirmUrl}" style="display:inline-block;padding:13px 30px;background:${color};color:#fff;text-decoration:none;border-radius:4px;font-weight:700">
-         ${verb === 'Approve' ? 'Confirm — add to the approved list' : 'Confirm denial'}</a>`,
-      action === 'approve' ? 'ok' : 'err',
-    )
-  }
+  if (!['approve', 'deny'].includes(action)) return json({ ok: false, error: 'invalid_link' }, 400)
 
   const decider = WHO_NAMES[who] ?? 'Email link'
   const now = new Date().toISOString()
@@ -128,7 +120,19 @@ Deno.serve(async (req: Request) => {
     .eq('status', 'pending')
     .select('id')
   if (!claimed?.length) {
-    return page('Already decided', `<p style="color:#444">Someone else decided this request a moment ago.</p>`, 'warn')
+    const { data: fresh } = await supabase
+      .from('uniform_item_requests')
+      .select('status, decided_by, decided_at')
+      .eq('id', id)
+      .maybeSingle()
+    return json({
+      ok: true,
+      already: true,
+      status: fresh?.status ?? 'decided',
+      decided_by: fresh?.decided_by ?? null,
+      decided_at: fresh?.decided_at ?? null,
+      item_name: r.item_name,
+    })
   }
 
   if (action === 'approve') {
@@ -180,17 +184,11 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  return action === 'approve'
-    ? page(
-        'Approved',
-        `<p style="color:#444"><b>${esc(r.item_name)}</b> is now on the approved uniform list —
-         employees can pick it in the portal immediately. ${esc(r.requested_by_name)} has been notified.</p>`,
-        'ok',
-      )
-    : page(
-        'Denied',
-        `<p style="color:#444">The request for <b>${esc(r.item_name)}</b> was denied.
-         ${esc(r.requested_by_name)} has been notified.</p>`,
-        'err',
-      )
+  return json({
+    ok: true,
+    outcome: action === 'approve' ? 'approved' : 'denied',
+    item_name: r.item_name,
+    requested_by_name: r.requested_by_name,
+    decided_by: decider,
+  })
 })
