@@ -33,17 +33,20 @@ interface BuiltRow {
   userId: string
   name: string
   track: string
+  credential: string
+  toward: string
   phase: string
   started: string | null
-  dorCount: number
+  dorCount: number | null
   avgDor: number | null
   estTestDefault: string
 }
 
 const DEV_ROWS: BuiltRow[] = [
-  { userId: 'dev-a', name: 'Colt Wright', track: 'FTEP — new program', phase: 'Phase 2 — 7 of 12 days', started: '2026-10-12', dorCount: 14, avgDor: 5.21, estTestDefault: 'Jan 20, 2027' },
-  { userId: 'dev-b', name: 'Brianna Pace', track: 'P1 → P2', phase: 'Phase 3 — final', started: '2026-08-04', dorCount: 22, avgDor: 5.84, estTestDefault: 'Dec 18, 2026' },
-  { userId: 'dev-c', name: 'Memo Sanchez', track: 'FTEP — EMT candidate (EC)', phase: 'Phase 1 — 3 of 8 days', started: '2026-11-10', dorCount: 3, avgDor: 4.67, estTestDefault: 'Feb 9, 2027' },
+  { userId: 'dev-a', name: 'Colt Wright', track: 'FTEP — new program', credential: 'EMT-P', toward: 'P1 — Attendant', phase: 'Phase 2 — 7 of 12 days', started: '2026-10-12', dorCount: 14, avgDor: 5.21, estTestDefault: 'Jan 20, 2027' },
+  { userId: 'dev-b', name: 'Brianna Pace', track: 'P1 → P2', credential: 'EMT-P · cleared P1', toward: 'P2 — In-charge', phase: 'Phase 3 — final', started: '2026-08-04', dorCount: 22, avgDor: 5.84, estTestDefault: 'Dec 18, 2026' },
+  { userId: 'dev-c', name: 'Memo Sanchez', track: 'FTEP — EMT candidate (EC)', credential: 'EMT-B', toward: 'EMT clearance', phase: 'Phase 1 — 3 of 8 days', started: '2026-11-10', dorCount: 3, avgDor: 4.67, estTestDefault: 'Feb 9, 2027' },
+  { userId: 'dev-d', name: 'Darrell Odom', track: 'Legacy — P1 → P2', credential: 'LP · cleared P1', toward: 'P2 — In-charge (legacy)', phase: '7 of 10 call evals submitted', started: '2026-09-01', dorCount: null, avgDor: null, estTestDefault: '' },
 ]
 
 const built = ref<BuiltRow[]>([])
@@ -99,10 +102,39 @@ async function buildRows() {
     const out: BuiltRow[] = []
     for (const p of people) {
       const track = clin.ftepTrackFor(p)
+      if (!track) continue
       const { n, avg } = avgDorFor(p.userId)
+      /* Current credential: the card level, plus the cleared phase when
+         one is on the record ("EMT-P · cleared P1"). */
+      const credential = `${p.record.certLevel ?? '—'}${p.record.clearedPhase ? ` · cleared ${p.record.clearedPhase}` : ''}`
+      /* What this program credentials them AS when they pass the test. */
+      const ladder = ftepLadderKeyFor(p.record)
+      let toward: string
+      switch (track.key) {
+        case 'legacy':
+          toward = track.legacyPhase === 'P2' ? 'P2 — In-charge (legacy)' : 'P1 — Attendant (legacy)'
+          break
+        case 'rideup':
+          toward = 'P3 — Supervisor ride-up'
+          break
+        case 'aemt':
+          toward = 'AEMT upgrade'
+          break
+        case 'ec':
+          toward = 'EMT clearance'
+          break
+        default:
+          toward = ladder === 'P1_P2' ? 'P2 — In-charge' : 'P1 — Attendant'
+      }
       let phase = p.record.workingPhase ?? '—'
       let started = p.record.workingStartedAt
       let est = p.record.estP2ReadyAt ? fmtDate(p.record.estP2ReadyAt) : ''
+      /* Legacy tracks have no DOR ladder — the record IS the call-eval
+         count toward the required 10 (Justin, 2026-12-02). */
+      if (track.key === 'legacy') {
+        const evals = ftep.icrCount(p.userId, track.legacyPhase)
+        phase = `${evals} of ${track.icrTarget ?? 10} call evals submitted`
+      }
       if (segs && ftepLadderKeyFor(p.record)) {
         try {
           const tl = await buildFtepTimeline(p, { segs })
@@ -125,11 +157,13 @@ async function buildRows() {
       out.push({
         userId: p.userId,
         name: p.fullName,
-        track: track ? track.label : '',
+        track: track.label,
+        credential,
+        toward,
         phase,
         started,
-        dorCount: n,
-        avgDor: avg,
+        dorCount: track.dorTracked ? n : null,
+        avgDor: track.dorTracked ? avg : null,
         estTestDefault: est,
       })
     }
@@ -171,7 +205,8 @@ async function buildPdf() {
     .filter((r) => editFor(r).include)
     .map((r) => ({
       name: r.name,
-      track: r.track,
+      credential: r.credential,
+      toward: r.toward,
       phase: r.phase,
       started: r.started,
       dorCount: r.dorCount,
@@ -244,6 +279,7 @@ const denied = computed(
             <tr>
               <th class="fpr__th fpr__th--inc" title="Include on the report"></th>
               <th class="fpr__th">Trainee</th>
+              <th class="fpr__th">Working toward</th>
               <th class="fpr__th">Phase</th>
               <th class="fpr__th">Started</th>
               <th class="fpr__th fpr__th--n">DORs</th>
@@ -259,11 +295,12 @@ const denied = computed(
               </td>
               <td class="fpr__name">
                 {{ r.name }}
-                <div class="fpr__track">{{ r.track }}</div>
+                <div class="fpr__track">{{ r.credential }} · {{ r.track }}</div>
               </td>
+              <td class="fpr__cell fpr__cell--toward">{{ r.toward }}</td>
               <td class="fpr__cell">{{ r.phase }}</td>
               <td class="fpr__cell fpr__cell--nowrap">{{ fmtDate(r.started) || '—' }}</td>
-              <td class="fpr__num">{{ r.dorCount }}</td>
+              <td class="fpr__num">{{ r.dorCount === null ? '—' : r.dorCount }}</td>
               <td class="fpr__num fpr__num--strong">{{ r.avgDor === null ? '—' : r.avgDor.toFixed(2) }}</td>
               <td class="fpr__edit">
                 <input v-model="editFor(r).estTest" type="text" class="fpr__input" placeholder="—" />
@@ -359,6 +396,7 @@ const denied = computed(
 .fpr__track { font-size: 11px; font-weight: 400; color: var(--color-muted); }
 .fpr__cell { font-size: 12.5px; color: var(--color-ink-soft); padding: 8px 10px; }
 .fpr__cell--nowrap { white-space: nowrap; }
+.fpr__cell--toward { font-weight: 700; color: var(--color-ink); }
 .fpr__num { font-size: 12.5px; color: var(--color-ink-soft); text-align: right; padding: 8px 10px; font-variant-numeric: tabular-nums; }
 .fpr__num--strong { font-weight: 700; color: var(--color-ink); }
 .fpr__edit { padding: 5px 6px; }

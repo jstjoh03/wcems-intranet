@@ -50,13 +50,17 @@ function fmtDate(iso: string | null): string {
 
 export interface FtepProgressRow {
   name: string
-  /** Program track — "New hire · P1C → P1", "P1 → P2", … */
-  track: string
-  /** Phase currently being worked. */
+  /** Current credential — "EMT-P · cleared P1". Prints under the name. */
+  credential: string
+  /** What they are working toward — "P2 — In-charge". */
+  toward: string
+  /** Phase currently being worked; for legacy tracks this carries the
+   *  call-eval count ("7 of 10 call evals submitted"). */
   phase: string
   /** Program start (ISO) — null prints an em-dash. */
   started: string | null
-  dorCount: number
+  /** Null = DORs not tracked for this track (legacy) — prints a dash. */
+  dorCount: number | null
   /** Average DOR score across counting DORs (null = none scored). */
   avgDor: number | null
   /** Free text — prefilled from the projection, editable in the UI. */
@@ -165,22 +169,24 @@ export async function generateFtepProgressReportPdf(input: FtepProgressPdfInput)
 
   /* Column geometry. */
   const C_NAME = MARGIN
-  const C_PHASE = MARGIN + 122
-  const C_START = MARGIN + 262
-  const C_DORS = MARGIN + 356
-  const C_AVG = MARGIN + 398
-  const C_TEST = MARGIN + 416
+  const C_TOWARD = MARGIN + 114
+  const C_PHASE = MARGIN + 204
+  const C_START = MARGIN + 322
+  const C_DORS = MARGIN + 404
+  const C_AVG = MARGIN + 442
+  const C_TEST = MARGIN + 452
 
   function tableHead() {
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(7)
     doc.setTextColor(...INK_SOFT)
     doc.text('TRAINEE', C_NAME, y, { charSpace: 0.6 })
+    doc.text('WORKING TOWARD', C_TOWARD, y, { charSpace: 0.6 })
     doc.text('PHASE', C_PHASE, y, { charSpace: 0.6 })
     doc.text('STARTED', C_START, y, { charSpace: 0.6 })
     doc.text('DORS', C_DORS, y, { align: 'right', charSpace: 0.6 })
     doc.text('AVG', C_AVG, y, { align: 'right', charSpace: 0.6 })
-    doc.text('EST. ELIGIBLE TO TEST', C_TEST, y, { charSpace: 0.6 })
+    doc.text('EST. TEST', C_TEST, y, { charSpace: 0.6 })
     y += 5
     doc.setDrawColor(...NAVY)
     doc.setLineWidth(0.8)
@@ -191,14 +197,23 @@ export async function generateFtepProgressReportPdf(input: FtepProgressPdfInput)
   tableHead()
 
   for (const row of input.rows) {
-    const nameLines = doc.splitTextToSize(pdfSafe(row.name), 112) as string[]
-    const phaseLines = doc.splitTextToSize(pdfSafe(row.phase), 130) as string[]
-    const trackLines = row.track ? (doc.splitTextToSize(pdfSafe(row.track), 112) as string[]) : []
+    const nameLines = doc.splitTextToSize(pdfSafe(row.name), 104) as string[]
+    const credLines = row.credential
+      ? (doc.splitTextToSize(pdfSafe(row.credential), 104) as string[])
+      : []
+    const towardLines = doc.splitTextToSize(pdfSafe(row.toward || '—'), 82) as string[]
+    const phaseLines = doc.splitTextToSize(pdfSafe(row.phase), 110) as string[]
     const testLines = doc.splitTextToSize(pdfSafe(row.estTest || '—'), W - MARGIN - C_TEST) as string[]
     const noteLines = row.note
       ? (doc.splitTextToSize(pdfSafe(row.note), W - MARGIN - C_NAME - 11) as string[])
       : []
-    const mainLines = Math.max(nameLines.length + trackLines.length, phaseLines.length, testLines.length, 1)
+    const mainLines = Math.max(
+      nameLines.length + credLines.length,
+      towardLines.length,
+      phaseLines.length,
+      testLines.length,
+      1,
+    )
     const rowH = mainLines * 9.5 + (noteLines.length ? noteLines.length * 9.5 + 4 : 0) + 7
     const pageBefore = page
     needRoom(rowH + 4)
@@ -208,18 +223,21 @@ export async function generateFtepProgressReportPdf(input: FtepProgressPdfInput)
     doc.setFontSize(8.5)
     doc.setTextColor(...INK)
     doc.text(nameLines, C_NAME, y)
-    if (trackLines.length) {
+    if (credLines.length) {
       doc.setFont('helvetica', 'normal')
       doc.setFontSize(7)
       doc.setTextColor(...INK_SOFT)
-      doc.text(trackLines, C_NAME, y + nameLines.length * 9.5)
+      doc.text(credLines, C_NAME, y + nameLines.length * 9.5)
     }
-    doc.setFont('helvetica', 'normal')
+    doc.setFont('helvetica', 'bold')
     doc.setFontSize(8.5)
+    doc.setTextColor(...NAVY)
+    doc.text(towardLines, C_TOWARD, y)
+    doc.setFont('helvetica', 'normal')
     doc.setTextColor(...INK)
     doc.text(phaseLines, C_PHASE, y)
     doc.text(fmtDate(row.started), C_START, y)
-    doc.text(String(row.dorCount), C_DORS, y, { align: 'right' })
+    doc.text(row.dorCount === null ? '—' : String(row.dorCount), C_DORS, y, { align: 'right' })
     doc.setFont('helvetica', 'bold')
     doc.text(row.avgDor === null ? '—' : row.avgDor.toFixed(2), C_AVG, y, { align: 'right' })
     doc.setFont('helvetica', 'normal')
