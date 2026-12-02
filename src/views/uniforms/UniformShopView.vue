@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { RouterLink } from 'vue-router'
-import { ShoppingBag, Plus, X, Link2, Loader2, CheckCircle2, Send } from 'lucide-vue-next'
+import { ShoppingBag, Plus, Minus, X, Link2, Loader2, CheckCircle2, Send, ExternalLink } from 'lucide-vue-next'
 import { useUniforms, fmtMoney, type UniformApprovedItem, type UniformCatalogItem } from '@/composables/useUniforms'
 
 /**
@@ -35,35 +35,86 @@ const notes = ref('')
 const submitting = ref(false)
 const submitted = ref(false)
 const submitError = ref('')
-const sizePrompt = ref<CartItem | null>(null)
 
-function addToCart(name: string, url: string | null, opts: { image?: string | null; price?: number | null; jacket?: boolean } = {}) {
-  /* Tapping a card that's already in the request bumps its quantity —
-     repeated taps once produced three separate size-less lines
-     (Ratsamy, first live order, 2026-12-02). */
-  const dup = cart.value.find((i) => i.item_name === name && i.item_url === url)
-  if (dup) {
-    dup.qty = Math.min(99, (dup.qty || 1) + 1)
-    sizePrompt.value = dup
+/* ── Add-to-request modal ───────────────────────────────────────────
+   Size and quantity are asked up front, before anything lands in the
+   request (Justin, 2026-12-02: "a modal asking those things before it
+   added to the cart — then the cart at the bottom is just a
+   confirmation before submitting"). */
+interface PendingAdd {
+  name: string
+  url: string | null
+  image: string | null
+  price: number | null
+  jacket: boolean
+}
+const pendingAdd = ref<PendingAdd | null>(null)
+const modalSize = ref('')
+const modalQty = ref(1)
+const modalTried = ref(false)
+function openAdd(p: PendingAdd) {
+  pendingAdd.value = p
+  modalSize.value = ''
+  modalQty.value = 1
+  modalTried.value = false
+}
+function closeAdd() {
+  pendingAdd.value = null
+}
+function onModalKey(e: KeyboardEvent) {
+  if (e.key === 'Escape' && pendingAdd.value) closeAdd()
+}
+onMounted(() => window.addEventListener('keydown', onModalKey))
+onUnmounted(() => window.removeEventListener('keydown', onModalKey))
+
+/* Toast — the confirmation that something landed in the request,
+   visible without scrolling to the cart. */
+const toast = ref('')
+let toastTimer: ReturnType<typeof setTimeout> | undefined
+function showToast(msg: string) {
+  toast.value = msg
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => { toast.value = '' }, 3200)
+}
+
+function confirmAdd() {
+  const p = pendingAdd.value
+  if (!p) return
+  if (!modalSize.value.trim() || !(Number(modalQty.value) >= 1)) {
+    modalTried.value = true
     return
   }
-  const item: CartItem = {
-    key: keyN++, item_name: name, item_url: url,
-    image: opts.image ?? null, price: opts.price ?? null,
-    size: '', qty: 1, is_jacket: !!opts.jacket,
+  const size = modalSize.value.trim()
+  const qty = Math.min(99, Math.max(1, Math.round(Number(modalQty.value))))
+  /* Same item + same size merges into one line — repeated adds once
+     produced three separate size-less lines (Ratsamy, first live
+     order, 2026-12-02). A different size gets its own line. */
+  const dup = cart.value.find((i) => i.item_name === p.name && i.item_url === p.url && i.size.trim().toLowerCase() === size.toLowerCase())
+  if (dup) {
+    dup.qty = Math.min(99, (dup.qty || 1) + qty)
+  } else {
+    cart.value.push({
+      key: keyN++, item_name: p.name, item_url: p.url,
+      image: p.image, price: p.price, size, qty, is_jacket: p.jacket,
+    })
   }
-  cart.value.push(item)
-  sizePrompt.value = item
+  closeAdd()
+  showToast(`Added to your request — ${p.name} (${size} × ${qty})`)
 }
+
+/** How many of this item are already in the request (badge on the card). */
+function inCartQty(name: string, url: string | null): number {
+  return cart.value.reduce((s, i) => (i.item_name === name && i.item_url === url ? s + (i.qty || 1) : s), 0)
+}
+
 function addApproved(j: UniformApprovedItem) {
-  addToCart(j.name, j.item_url, { jacket: j.category === 'jacket' })
+  openAdd({ name: j.name, url: j.item_url, image: j.image_url ?? null, price: j.price ?? null, jacket: j.category === 'jacket' })
 }
 function addCatalog(c: UniformCatalogItem) {
-  addToCart(c.name ?? c.item_url, c.item_url, { image: c.image_url, price: c.price })
+  openAdd({ name: c.name ?? c.item_url, url: c.item_url, image: c.image_url, price: c.price, jacket: false })
 }
 function removeItem(key: number) {
   cart.value = cart.value.filter((i) => i.key !== key)
-  if (sizePrompt.value?.key === key) sizePrompt.value = null
 }
 
 /* Paste-a-link unfurl */
@@ -85,7 +136,7 @@ async function unfurlPaste() {
     unfurlError.value = res.error
     return
   }
-  addToCart(res.name, res.url, { image: res.image, price: res.price })
+  openAdd({ name: res.name, url: res.url, image: res.image, price: res.price, jacket: false })
   pasteUrl.value = ''
 }
 
@@ -95,7 +146,7 @@ const manualName = ref('')
 const manualUrl = ref('')
 function addManual() {
   if (!manualName.value.trim()) return
-  addToCart(manualName.value.trim(), manualUrl.value.trim() || null)
+  openAdd({ name: manualName.value.trim(), url: manualUrl.value.trim() || null, image: null, price: null, jacket: false })
   manualName.value = ''
   manualUrl.value = ''
   manualOpen.value = false
@@ -195,10 +246,18 @@ async function sendItemRequest() {
         <p v-if="uni.approvedItems.value.length === 0" class="ush__empty">No approved jackets are set up yet.</p>
         <div v-else class="ush__grid">
           <button v-for="j in uni.approvedItems.value" :key="j.id" type="button" class="ush__card" @click="addApproved(j)">
+            <span v-if="inCartQty(j.name, j.item_url)" class="ush__card-badge">{{ inCartQty(j.name, j.item_url) }}</span>
+            <img v-if="j.image_url" :src="j.image_url" alt="" class="ush__card-img" loading="lazy" />
             <span class="ush__card-tag">Approved</span>
             <span class="ush__card-name">{{ j.name }}</span>
-            <span v-if="j.price_note" class="ush__card-price">{{ j.price_note }}</span>
-            <span class="ush__card-add"><Plus :size="13" /> Add to request</span>
+            <span v-if="j.price != null" class="ush__card-price">${{ fmtMoney(j.price) }}</span>
+            <span v-else-if="j.price_note" class="ush__card-price">{{ j.price_note }}</span>
+            <span class="ush__card-foot">
+              <span class="ush__card-add"><Plus :size="13" /> Add to request</span>
+              <a v-if="j.item_url" :href="j.item_url" target="_blank" rel="noopener" class="ush__card-view" @click.stop>
+                View on Galls <ExternalLink :size="11" />
+              </a>
+            </span>
           </button>
         </div>
       </section>
@@ -210,10 +269,16 @@ async function sendItemRequest() {
         </div>
         <div class="ush__grid">
           <button v-for="c in uni.catalog.value" :key="c.id" type="button" class="ush__card" @click="addCatalog(c)">
+            <span v-if="inCartQty(c.name ?? c.item_url, c.item_url)" class="ush__card-badge">{{ inCartQty(c.name ?? c.item_url, c.item_url) }}</span>
             <img v-if="c.image_url" :src="c.image_url" alt="" class="ush__card-img" loading="lazy" />
             <span class="ush__card-name">{{ c.name ?? c.item_url }}</span>
             <span v-if="c.price != null" class="ush__card-price">${{ fmtMoney(c.price) }}</span>
-            <span class="ush__card-add"><Plus :size="13" /> Add to request</span>
+            <span class="ush__card-foot">
+              <span class="ush__card-add"><Plus :size="13" /> Add to request</span>
+              <a :href="c.item_url" target="_blank" rel="noopener" class="ush__card-view" @click.stop>
+                View on Galls <ExternalLink :size="11" />
+              </a>
+            </span>
           </button>
         </div>
       </section>
@@ -259,14 +324,14 @@ async function sendItemRequest() {
         </div>
         <p v-if="cart.length === 0" class="ush__empty">Nothing yet — tap an item above to add it.</p>
         <div v-else class="ush__cart-list">
-          <div v-for="i in cart" :key="i.key" class="ush__cart-row" :class="{ 'ush__cart-row--active': sizePrompt?.key === i.key }">
+          <div v-for="i in cart" :key="i.key" class="ush__cart-row">
             <img v-if="i.image" :src="i.image" alt="" class="ush__cart-img" />
             <div class="ush__cart-main">
               <span class="ush__cart-name">{{ i.item_name }}<span v-if="i.is_jacket" class="ush__cart-jacket">jacket</span></span>
               <a v-if="i.item_url" :href="i.item_url" target="_blank" rel="noopener" class="ush__cart-link">View on Galls</a>
             </div>
             <div class="ush__cart-fields">
-              <input v-model="i.size" type="text" class="ush__input ush__input--size" :class="{ 'ush__input--invalid': triedSubmit && !i.size.trim() }" placeholder="Size *" @focus="sizePrompt = i" />
+              <input v-model="i.size" type="text" class="ush__input ush__input--size" :class="{ 'ush__input--invalid': triedSubmit && !i.size.trim() }" placeholder="Size *" />
               <input v-model.number="i.qty" type="number" min="1" max="99" class="ush__input ush__input--qty" :class="{ 'ush__input--invalid': triedSubmit && !(Number(i.qty) >= 1) }" aria-label="Quantity" />
             </div>
             <span v-if="i.price != null" class="ush__cart-price">${{ fmtMoney(i.price * i.qty) }}</span>
@@ -316,6 +381,53 @@ async function sendItemRequest() {
         </div>
       </section>
     </template>
+
+    <!-- Size & quantity modal — asked up front, before the item lands in the request -->
+    <div v-if="pendingAdd" class="ush__overlay" @click.self="closeAdd">
+      <div class="ush__modal" role="dialog" aria-modal="true" aria-label="Add to request">
+        <button type="button" class="ush__modal-close" aria-label="Close" @click="closeAdd"><X :size="16" /></button>
+        <img v-if="pendingAdd.image" :src="pendingAdd.image" alt="" class="ush__modal-img" />
+        <h3 class="ush__modal-name">{{ pendingAdd.name }}</h3>
+        <p class="ush__modal-meta">
+          <span v-if="pendingAdd.price != null" class="ush__modal-price">${{ fmtMoney(pendingAdd.price) }}</span>
+          <a v-if="pendingAdd.url" :href="pendingAdd.url" target="_blank" rel="noopener" class="ush__modal-view">
+            View details on Galls <ExternalLink :size="11" />
+          </a>
+        </p>
+        <div class="ush__modal-fields">
+          <label class="ush__modal-field">
+            <span class="ush__modal-label">Size *</span>
+            <input
+              v-model="modalSize"
+              type="text"
+              class="ush__input"
+              :class="{ 'ush__input--invalid': modalTried && !modalSize.trim() }"
+              placeholder="e.g. M, XL, 34×32"
+              @keydown.enter.prevent="confirmAdd"
+            />
+          </label>
+          <div class="ush__modal-field">
+            <span class="ush__modal-label">Quantity</span>
+            <div class="ush__qty">
+              <button type="button" class="ush__qty-btn" aria-label="Fewer" :disabled="modalQty <= 1" @click="modalQty = Math.max(1, modalQty - 1)"><Minus :size="13" /></button>
+              <span class="ush__qty-n">{{ modalQty }}</span>
+              <button type="button" class="ush__qty-btn" aria-label="More" :disabled="modalQty >= 99" @click="modalQty = Math.min(99, modalQty + 1)"><Plus :size="13" /></button>
+            </div>
+          </div>
+        </div>
+        <p v-if="modalTried && !modalSize.trim()" class="ush__error">Enter a size so admin can place the order.</p>
+        <button type="button" class="ush__btn ush__btn--primary ush__btn--full" @click="confirmAdd">
+          <Plus :size="13" /> Add to request
+        </button>
+      </div>
+    </div>
+
+    <!-- Toast -->
+    <Transition name="ush-toast">
+      <div v-if="toast" class="ush__toast" role="status">
+        <CheckCircle2 :size="15" class="ush__toast-icon" /> {{ toast }}
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -354,17 +466,30 @@ async function sendItemRequest() {
 
 .ush__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
 .ush__card {
+  position: relative;
   display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left;
   font: inherit; padding: 12px 13px; border: 1px solid var(--color-line); background: var(--color-surface);
   cursor: pointer; transition: border-color 120ms;
 }
 .ush__card:hover { border-color: var(--color-ink); }
+.ush__card-badge {
+  position: absolute; top: 7px; right: 7px; z-index: 1;
+  min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700; color: var(--color-surface); background: var(--color-ink);
+}
 .ush__card-img { width: 100%; height: 110px; object-fit: contain; background: #fff; margin-bottom: 2px; }
 .ush__card-tag { font-size: 9.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #8a6a1d; }
 .ush__card-name { font-size: 13px; font-weight: 600; color: var(--color-ink); line-height: 1.3; }
 .ush__card-price { font-size: 12px; color: var(--color-ink-soft); }
-.ush__card-add { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 11.5px; font-weight: 700; color: var(--color-ink-soft); }
+.ush__card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; margin-top: auto; padding-top: 4px; }
+.ush__card-add { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 700; color: var(--color-ink-soft); }
 .ush__card:hover .ush__card-add { color: var(--color-ink); }
+.ush__card-view {
+  display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--color-muted);
+  text-decoration: none; white-space: nowrap;
+}
+.ush__card-view:hover { color: var(--color-ink); text-decoration: underline; }
 
 .ush__paste { display: flex; gap: 8px; align-items: center; }
 .ush__paste-icon { color: var(--color-muted); flex-shrink: 0; }
@@ -405,7 +530,6 @@ async function sendItemRequest() {
 .ush__cart-total { font-size: 13px; font-weight: 700; color: var(--color-ink); }
 .ush__cart-list { display: flex; flex-direction: column; }
 .ush__cart-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--color-line-soft); }
-.ush__cart-row--active { background: color-mix(in oklab, var(--color-line-soft) 30%, var(--color-surface)); }
 .ush__cart-img { width: 38px; height: 38px; object-fit: contain; background: #fff; border: 1px solid var(--color-line-soft); flex-shrink: 0; }
 .ush__cart-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .ush__cart-name { font-size: 13px; font-weight: 600; color: var(--color-ink); }
@@ -430,4 +554,45 @@ async function sendItemRequest() {
 .ush__status--approved { color: #1d6b3a; border-color: color-mix(in oklab, #1d6b3a 35%, var(--color-surface)); }
 .ush__status--denied { color: #8a2b2b; border-color: color-mix(in oklab, #8a2b2b 35%, var(--color-surface)); }
 .ush__status--pending { color: #8a6a1d; border-color: color-mix(in oklab, #c9a84c 50%, var(--color-surface)); }
+
+/* Add-to-request modal */
+.ush__overlay {
+  position: fixed; inset: 0; z-index: 60; background: rgba(14, 16, 20, 0.45);
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.ush__modal {
+  position: relative; width: 100%; max-width: 380px; background: var(--color-surface);
+  border: 1px solid var(--color-line); padding: 20px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.25);
+}
+.ush__modal-close { position: absolute; top: 10px; right: 10px; background: none; border: none; color: var(--color-muted); cursor: pointer; padding: 4px; }
+.ush__modal-close:hover { color: var(--color-ink); }
+.ush__modal-img { width: 100%; height: 150px; object-fit: contain; background: #fff; margin-bottom: 10px; }
+.ush__modal-name { font-size: 15px; font-weight: 700; color: var(--color-ink); line-height: 1.3; margin: 0 18px 4px 0; }
+.ush__modal-meta { display: flex; align-items: baseline; gap: 12px; margin: 0 0 14px; }
+.ush__modal-price { font-size: 14px; font-weight: 700; color: var(--color-ink); }
+.ush__modal-view { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: var(--color-muted); text-decoration: none; }
+.ush__modal-view:hover { color: var(--color-ink); text-decoration: underline; }
+.ush__modal-fields { display: flex; gap: 14px; align-items: flex-end; }
+.ush__modal-field { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+.ush__modal-label { font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-muted); }
+.ush__modal-fields .ush__input { width: 100%; }
+.ush__qty { display: inline-flex; align-items: center; border: 1px solid var(--color-line); border-radius: 2px; }
+.ush__qty-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px;
+  background: none; border: none; color: var(--color-ink-soft); cursor: pointer;
+}
+.ush__qty-btn:hover:not(:disabled) { color: var(--color-ink); }
+.ush__qty-btn:disabled { opacity: 0.35; cursor: default; }
+.ush__qty-n { min-width: 28px; text-align: center; font-size: 13.5px; font-weight: 700; color: var(--color-ink); }
+
+/* Toast */
+.ush__toast {
+  position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 70;
+  display: inline-flex; align-items: center; gap: 8px; max-width: min(92vw, 480px);
+  font-size: 13px; font-weight: 600; color: var(--color-surface); background: var(--color-ink);
+  padding: 10px 16px; border-radius: 3px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+}
+.ush__toast-icon { color: #7fc99a; flex-shrink: 0; }
+.ush-toast-enter-active, .ush-toast-leave-active { transition: opacity 180ms, transform 180ms; }
+.ush-toast-enter-from, .ush-toast-leave-to { opacity: 0; transform: translateX(-50%) translateY(8px); }
 </style>

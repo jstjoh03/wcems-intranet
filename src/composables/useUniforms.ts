@@ -71,6 +71,9 @@ export interface UniformApprovedItem {
   category: string
   sort: number
   active: boolean
+  /* Joined client-side from uniform_catalog_cache by URL. */
+  image_url?: string | null
+  price?: number | null
 }
 
 export interface UniformCatalogItem {
@@ -115,13 +118,13 @@ const DEV_ACCOUNT: UniformAccount = {
   jacket_benefit_used_at: null,
 }
 const DEV_APPROVED: UniformApprovedItem[] = [
-  { id: 'aj1', name: "Galls Men's Softshell Jacket", item_url: 'https://www.galls.com/galls-mens-softshell-jacket', price_note: 'about $62', notes: null, category: 'jacket', sort: 100, active: true },
-  { id: 'aj2', name: "Galls Women's Softshell Jacket", item_url: 'https://www.galls.com/galls-womens-softshell-jacket', price_note: 'about $62', notes: null, category: 'jacket', sort: 100, active: true },
-  { id: 'aj3', name: '5.11 Tactical 1/4 Zip Job Shirt 2.0', item_url: 'https://www.galls.com/5-11-tactical-1-4-zip-job-shirt-2-0', price_note: null, notes: null, category: 'jacket', sort: 100, active: true },
-  { id: 'aj4', name: 'Galls Three Season Duty Jacket', item_url: 'https://www.galls.com/galls-three-season-duty-jacket', price_note: null, notes: null, category: 'jacket', sort: 100, active: true },
+  { id: 'aj1', name: "Galls Men's Softshell Jacket", item_url: 'https://www.galls.com/galls-mens-softshell-jacket', price_note: 'about $62', notes: null, category: 'jacket', sort: 100, active: true, image_url: 'https://placehold.co/300x220/f4f4f2/999?text=Jacket', price: 61.75 },
+  { id: 'aj2', name: "Galls Women's Softshell Jacket", item_url: 'https://www.galls.com/galls-womens-softshell-jacket', price_note: 'about $62', notes: null, category: 'jacket', sort: 100, active: true, image_url: null, price: 61.75 },
+  { id: 'aj3', name: '5.11 Tactical 1/4 Zip Job Shirt 2.0', item_url: 'https://www.galls.com/5-11-tactical-1-4-zip-job-shirt-2-0', price_note: null, notes: null, category: 'jacket', sort: 100, active: true, image_url: null, price: null },
+  { id: 'aj4', name: 'Galls Three Season Duty Jacket', item_url: 'https://www.galls.com/galls-three-season-duty-jacket', price_note: null, notes: null, category: 'jacket', sort: 100, active: true, image_url: 'https://placehold.co/300x220/f4f4f2/999?text=Duty+Jacket', price: 94.0 },
 ]
 const DEV_CATALOG: UniformCatalogItem[] = [
-  { id: 'c1', item_url: 'https://www.galls.com/propper-1-4-zip-long-sleeve-soft-shell-job-shirt', name: 'Propper 1/4 Zip Soft Shell Job Shirt', image_url: null, price: 77.74, order_count: 9, active: true },
+  { id: 'c1', item_url: 'https://www.galls.com/propper-1-4-zip-long-sleeve-soft-shell-job-shirt', name: 'Propper 1/4 Zip Soft Shell Job Shirt', image_url: 'https://placehold.co/300x220/f4f4f2/999?text=Job+Shirt', price: 77.74, order_count: 9, active: true },
   { id: 'c2', item_url: 'https://www.galls.com/511-taclite-pro-pants', name: '5.11 Taclite Pro Pants (navy)', image_url: null, price: 54.99, order_count: 7, active: true },
   { id: 'c3', item_url: 'https://www.galls.com/galls-g-tac-polo', name: 'Galls G-Tac Performance Polo', image_url: null, price: 32.0, order_count: 5, active: true },
 ]
@@ -171,8 +174,18 @@ async function loadShared() {
       .order('order_count', { ascending: false })
       .limit(60),
   ])
-  approvedItems.value = (items ?? []) as UniformApprovedItem[]
-  catalog.value = (cat ?? []) as UniformCatalogItem[]
+  const cache = (cat ?? []) as UniformCatalogItem[]
+  /* The approved list stores name+URL only; photos and prices live in the
+     unfurl cache. Join by URL, and keep approved items out of the catalog
+     grid so a jacket never shows up in both sections. */
+  const byUrl = new Map(cache.map((c) => [c.item_url, c]))
+  const approved = ((items ?? []) as UniformApprovedItem[]).map((a) => {
+    const hit = a.item_url ? byUrl.get(a.item_url) : undefined
+    return { ...a, image_url: hit?.image_url ?? null, price: hit?.price ?? null }
+  })
+  const approvedUrls = new Set(approved.map((a) => a.item_url).filter(Boolean))
+  approvedItems.value = approved
+  catalog.value = cache.filter((c) => !approvedUrls.has(c.item_url))
 }
 
 async function loadMine() {
