@@ -3,7 +3,8 @@
 // Roster fan-out: reads the WCEMS Roster SharePoint List (AdminStaff site)
 // via Microsoft Graph app-only auth and syncs employee identity into:
 //   1. app_users in THIS project (intranet + training apps)
-//   2. employees in the wcems-uniforms Supabase project (via its REST API)
+//   2. (retired 2026-12-02) employees in the legacy wcems-uniforms project —
+//      uniforms now live here too, synced by uniform_roster_sync() in-database
 //
 // People are ENTERED once — on HR's Master Roster, which feeds the List.
 // This function makes every app match the List, ending per-app entry.
@@ -29,9 +30,8 @@
 //     for sync-wix-training; the app reg additionally needs the
 //     Sites.Read.All APPLICATION permission with admin consent)
 //   ROSTER_SYNC_SECRET     — shared secret gating this endpoint
-//   UNIFORMS_URL           — https://pjvsrhsykghsffhtntjk.supabase.co
-//   UNIFORMS_SERVICE_KEY   — service_role key of the uniforms project
-//     (uniforms leg is skipped with a warning if these two are absent)
+//   UNIFORMS_URL / UNIFORMS_SERVICE_KEY — no longer read (leg 2 retired);
+//     left in the env config for rollback
 //
 // Scheduled hourly via pg_cron + pg_net once consent + secrets are in.
 
@@ -415,56 +415,15 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    // ── Leg 2: uniforms employees ──────────────────────────────────────
-    const uniUrl = env.get('UNIFORMS_URL')
-    const uniKey = env.get('UNIFORMS_SERVICE_KEY')
-    let uniforms: Plan | { skippedReason: string } = { skippedReason: 'UNIFORMS_URL / UNIFORMS_SERVICE_KEY not set' }
-    if (uniUrl && uniKey) {
-      const uni = createClient(uniUrl, uniKey, { auth: { persistSession: false } })
-      const { data: emps, error: eerr } = await uni
-        .from('employees')
-        .select('id, name, email, employee_type, active')
-      if (eerr) throw new Error(`uniforms employees: ${eerr.message}`)
-
-      const plan = emptyPlan()
-      const uniSeen = new Set<string>()
-      for (const e of emps ?? []) {
-        const n = norm(e.name ?? '')
-        const match = uniByNorm.get(n)
-        if (match) {
-          uniSeen.add(n)
-          plan.matched++
-          const t = empType(match.category, match.ftpt)
-          if (t && e.employee_type !== t) {
-            plan.updates.push({ id: e.id, name: e.name, employee_type: t, was: e.employee_type })
-          }
-        } else if (e.active && !anyoneNorms.has(n)) {
-          plan.deactivates.push({ id: e.id, name: e.name, email: e.email })
-        }
-      }
-      for (const p of uniEligible) {
-        if (uniSeen.has(p.norm)) continue
-        const display = p.name.includes(',')
-          ? `${p.name.split(',')[1].trim()} ${p.name.split(',')[0].trim()}`
-          : p.name
-        plan.inserts.push({ name: display, email: workEmail(p.norm), employee_type: empType(p.category, p.ftpt) ?? 'full_time', active: true })
-      }
-
-      if (apply) {
-        for (const up of plan.updates) {
-          const { error } = await uni.from('employees').update({ employee_type: up.employee_type }).eq('id', up.id)
-          if (error) throw new Error(`uniforms update ${up.name}: ${error.message}`)
-        }
-        for (const d of plan.deactivates) {
-          const { error } = await uni.from('employees').update({ active: false }).eq('id', d.id)
-          if (error) throw new Error(`uniforms deactivate ${d.name}: ${error.message}`)
-        }
-        if (plan.inserts.length) {
-          const { error } = await uni.from('employees').insert(plan.inserts.map(({ ...r }) => r))
-          if (error) throw new Error(`uniforms inserts: ${error.message}`)
-        }
-      }
-      uniforms = plan
+    // ── Leg 2: uniforms employees — RETIRED 2026-12-02 ─────────────────
+    /* The uniform portal now lives in THIS project (uniform_accounts,
+       synced in-database by uniform_roster_sync() on pg_cron). The legacy
+       wcems-uniforms project is a frozen backup; this leg stopped writing
+       to it at cutover. uniEligible/uniByNorm above are kept so the leg
+       can be restored from git history if a rollback is ever needed. */
+    void uniByNorm
+    const uniforms: Plan | { skippedReason: string } = {
+      skippedReason: 'retired 2026-12-02 — uniforms migrated into this project (uniform_roster_sync)',
     }
 
     if (apply) {
