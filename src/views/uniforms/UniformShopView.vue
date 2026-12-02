@@ -287,8 +287,13 @@ async function sendItemRequest() {
       <section class="ush__section">
         <div class="ush__section-hd">
           <h2 class="ush__section-title">Something else from Galls?</h2>
+          <a href="https://www.galls.com" target="_blank" rel="noopener" class="ush__shop-link">
+            Shop on Galls <ExternalLink :size="12" />
+          </a>
         </div>
-        <p class="ush__hint">Paste the product link — we'll pull the name, photo and price for you.</p>
+        <p class="ush__hint">
+          Browse Galls in a new tab, then paste the product link here — we'll pull the name, photo and price for you.
+        </p>
         <div class="ush__paste">
           <Link2 :size="15" class="ush__paste-icon" />
           <input
@@ -490,6 +495,12 @@ async function sendItemRequest() {
   text-decoration: none; white-space: nowrap;
 }
 .ush__card-view:hover { color: var(--color-ink); text-decoration: underline; }
+
+.ush__shop-link {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700;
+  color: var(--color-ink-soft); text-decoration: none; white-space: nowrap;
+}
+.ush__shop-link:hover { color: var(--color-ink); text-decoration: underline; }
 
 .ush__paste { display: flex; gap: 8px; align-items: center; }
 .ush__paste-icon { color: var(--color-muted); flex-shrink: 0; }
