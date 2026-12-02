@@ -241,7 +241,7 @@ async function sendItemRequest() {
       <section class="ush__section">
         <div class="ush__section-hd">
           <h2 class="ush__section-title">Approved jackets</h2>
-          <span v-if="uni.jacketBenefitAvailable.value" class="ush__pill">First jacket: company pays half</span>
+          <span v-if="uni.jacketBenefitAvailable.value" class="ush__benefit">First jacket: company pays half</span>
         </div>
         <p v-if="uni.approvedItems.value.length === 0" class="ush__empty">No approved jackets are set up yet.</p>
         <div v-else class="ush__grid">
@@ -462,10 +462,7 @@ async function sendItemRequest() {
 .ush__section { margin-top: 28px; }
 .ush__section-hd { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; border-bottom: 2px solid var(--color-ink); padding-bottom: 6px; margin-bottom: 12px; }
 .ush__section-title { font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-ink); }
-.ush__pill {
-  font-size: 11px; font-weight: 700; color: #8a6a1d; background: color-mix(in oklab, #c9a84c 14%, var(--color-surface));
-  border: 1px solid color-mix(in oklab, #c9a84c 45%, var(--color-surface)); border-radius: 20px; padding: 3px 10px;
-}
+.ush__benefit { font-size: 12px; font-weight: 600; color: var(--color-muted); }
 .ush__empty { font-size: 13px; color: var(--color-muted); padding: 8px 0; }
 .ush__hint { font-size: 12.5px; color: var(--color-muted); margin: 0 0 10px; }
 

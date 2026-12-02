@@ -113,7 +113,7 @@ const STATUS_LABELS: Record<string, string> = {
       <section class="unh__section">
         <div class="unh__section-hd">
           <h2 class="unh__section-title">Approved jackets</h2>
-          <span v-if="uni.jacketBenefitAvailable.value" class="unh__pill">First jacket: company pays half</span>
+          <span v-if="uni.jacketBenefitAvailable.value" class="unh__benefit">First jacket: company pays half</span>
         </div>
         <p v-if="uni.approvedItems.value.length === 0" class="unh__empty">The approved list is empty right now.</p>
         <div v-else class="unh__jackets">
@@ -207,10 +207,7 @@ const STATUS_LABELS: Record<string, string> = {
 .unh__section { margin-top: 26px; }
 .unh__section-hd { display: flex; align-items: baseline; gap: 12px; justify-content: space-between; border-bottom: 2px solid var(--color-ink); padding-bottom: 6px; }
 .unh__section-title { font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-ink); }
-.unh__pill {
-  font-size: 11px; font-weight: 700; color: #8a6a1d; background: color-mix(in oklab, #c9a84c 14%, var(--color-surface));
-  border: 1px solid color-mix(in oklab, #c9a84c 45%, var(--color-surface)); border-radius: 20px; padding: 3px 10px;
-}
+.unh__benefit { font-size: 12px; font-weight: 600; color: var(--color-muted); }
 .unh__seeall { font-size: 12px; font-weight: 600; color: var(--color-ink-soft); text-decoration: none; }
 .unh__seeall:hover { color: var(--color-ink); }
 .unh__empty { padding: 20px 0; font-size: 13px; color: var(--color-muted); }
