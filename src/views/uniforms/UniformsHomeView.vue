@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { RouterLink } from 'vue-router'
-import { ShoppingBag, Receipt, Clock, Shield, ExternalLink, Check } from 'lucide-vue-next'
+import { ShoppingBag, Receipt, Clock, Shield, Check } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useUniforms, fmtMoney, fmtOrderDate } from '@/composables/useUniforms'
 
@@ -109,30 +109,6 @@ const STATUS_LABELS: Record<string, string> = {
         </p>
       </section>
 
-      <!-- Approved jackets -->
-      <section class="unh__section">
-        <div class="unh__section-hd">
-          <h2 class="unh__section-title">Approved jackets</h2>
-          <span v-if="uni.jacketBenefitAvailable.value" class="unh__benefit">First jacket: company pays half</span>
-        </div>
-        <p v-if="uni.approvedItems.value.length === 0" class="unh__empty">The approved list is empty right now.</p>
-        <div v-else class="unh__jackets">
-          <div v-for="j in uni.approvedItems.value" :key="j.id" class="unh__jacket">
-            <div class="unh__jacket-main">
-              <span class="unh__jacket-name">{{ j.name }}</span>
-              <span v-if="j.price_note || j.notes" class="unh__jacket-note">{{ [j.price_note, j.notes].filter(Boolean).join(' · ') }}</span>
-            </div>
-            <a v-if="j.item_url" :href="j.item_url" target="_blank" rel="noopener" class="unh__jacket-link">
-              View <ExternalLink :size="11" />
-            </a>
-          </div>
-        </div>
-        <p class="unh__footnote">
-          Only jackets on this list can be ordered — set by the Chief.
-          <RouterLink to="/uniforms/request" class="unh__footnote-link">Want something added? Request it from the shop page.</RouterLink>
-        </p>
-      </section>
-
       <!-- Recent activity -->
       <section class="unh__section">
         <div class="unh__section-hd">
@@ -207,7 +183,6 @@ const STATUS_LABELS: Record<string, string> = {
 .unh__section { margin-top: 26px; }
 .unh__section-hd { display: flex; align-items: baseline; gap: 12px; justify-content: space-between; border-bottom: 2px solid var(--color-ink); padding-bottom: 6px; }
 .unh__section-title { font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-ink); }
-.unh__benefit { font-size: 12px; font-weight: 600; color: var(--color-muted); }
 .unh__seeall { font-size: 12px; font-weight: 600; color: var(--color-ink-soft); text-decoration: none; }
 .unh__seeall:hover { color: var(--color-ink); }
 .unh__empty { padding: 20px 0; font-size: 13px; color: var(--color-muted); }
@@ -218,20 +193,6 @@ const STATUS_LABELS: Record<string, string> = {
 .unh__covers-check { color: #1d6b3a; flex-shrink: 0; }
 .unh__covers-note { margin: 12px 0 0; font-size: 12px; color: var(--color-muted); }
 
-.unh__jackets { display: flex; flex-direction: column; }
-.unh__jacket {
-  display: flex; align-items: center; justify-content: space-between; gap: 14px;
-  padding: 10px 2px; border-bottom: 1px solid var(--color-line-soft);
-}
-.unh__jacket-main { display: flex; flex-direction: column; gap: 1px; }
-.unh__jacket-name { font-size: 13.5px; font-weight: 600; color: var(--color-ink); }
-.unh__jacket-note { font-size: 12px; color: var(--color-muted); }
-.unh__jacket-link {
-  display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600;
-  color: var(--color-ink-soft); text-decoration: none; white-space: nowrap;
-}
-.unh__jacket-link:hover { color: var(--color-ink); }
-.unh__footnote { margin-top: 10px; font-size: 12px; color: var(--color-muted); }
 .unh__footnote-link { color: var(--color-ink-soft); }
 
 .unh__recent { display: flex; flex-direction: column; }
