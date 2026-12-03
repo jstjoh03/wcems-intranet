@@ -51,6 +51,7 @@ const requests = ref<AdminRequest[]>([])
 const ORDER_SELECT = `
   id, account_id, type, status, receipt_path, notes, denial_reason, balance_deducted,
   reimbursement_issued_at, reimbursement_issued_by, reimbursement_method, created_at,
+  status_changed_at, followed_up_at, follow_up_note,
   account:uniform_accounts (id, name, email, current_balance, jacket_benefit_used_at),
   uniform_order_items (
     id, order_id, item_name, item_url, size, qty, amount, final_price, tracking_number,
@@ -99,9 +100,14 @@ onMounted(async () => {
   await loadAdmin()
 })
 
-/* ── Orders tab ───────────────────────────────────────────────────── */
+/* ── Orders tab: a work queue, not a pile ─────────────────────────────
+   Three buckets (Justin, 2026-12-02): "Needs action" = the next move
+   is the admin's; "Waiting on Galls" = placed, nothing to do until it
+   arrives; "Archived" = delivered/paid/denied/cancelled, collapsed.
+   An order sitting in one status past its limit surfaces a prompt so
+   lost or backordered items can't vanish for months — an admin note
+   (follow-up) snoozes it for two weeks. */
 const typeFilter = ref<'all' | 'request' | 'reimbursement'>('all')
-const statusFilter = ref('all')
 const currentYear = new Date().getFullYear()
 const yearFilter = ref(currentYear)
 const expandedId = ref<string | null>(null)
@@ -115,16 +121,90 @@ const orderYears = computed(() => {
   ys.add(currentYear)
   return [...ys].sort((a, b) => b - a)
 })
-const filteredOrders = computed(() =>
-  orders.value
-    .filter((x) => new Date(x.created_at).getFullYear() === yearFilter.value)
-    .filter((x) => typeFilter.value === 'all' || x.type === typeFilter.value)
-    .filter((x) => statusFilter.value === 'all' || x.status === statusFilter.value),
-)
-const pendingCount = computed(() => orders.value.filter((x) => x.status === 'pending').length)
 
 const FINAL = ['delivered', 'denied', 'cancelled']
 function isFinal(i: UniformOrderItem) { return FINAL.includes(i.status) }
+
+/** Days an order may sit in a status before the queue asks about it. */
+const STALE_DAYS: Record<string, number> = {
+  pending: 7, ordered: 21, received: 7, notified: 14, approved: 14,
+}
+const FOLLOWUP_SNOOZE_DAYS = 14
+function daysSince(iso: string | null | undefined): number {
+  if (!iso) return 0
+  return Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000)
+}
+function statusAnchor(o: AdminOrder): string {
+  return o.status_changed_at ?? o.created_at
+}
+/** The admin's next move on this order — null means nothing to do. */
+function nextStep(o: AdminOrder): string | null {
+  if (o.type === 'reimbursement') {
+    if (o.status === 'pending') return 'Review the receipt'
+    if (o.status === 'approved') return 'Issue the payment'
+    return null
+  }
+  const open = o.uniform_order_items.filter((i) => !isFinal(i))
+  if (open.some((i) => i.status === 'pending')) return 'Price it & place the order'
+  if (open.some((i) => i.status === 'received')) return 'Notify the employee'
+  if (open.some((i) => i.status === 'notified')) return 'Hand off & mark delivered'
+  return null
+}
+function bucketOf(o: AdminOrder): 'action' | 'waiting' | 'archived' {
+  if (o.type === 'reimbursement') {
+    return o.status === 'pending' || o.status === 'approved' ? 'action' : 'archived'
+  }
+  if (o.uniform_order_items.length && o.uniform_order_items.every((i) => isFinal(i))) return 'archived'
+  return nextStep(o) ? 'action' : 'waiting'
+}
+/** Days in the current status once past the limit (null = not stale).
+ *  A fresh follow-up note snoozes the prompt for two weeks. */
+function staleAge(o: AdminOrder): number | null {
+  const limit = STALE_DAYS[o.status]
+  if (!limit || bucketOf(o) === 'archived') return null
+  const age = daysSince(statusAnchor(o))
+  if (age < limit) return null
+  if (o.followed_up_at && daysSince(o.followed_up_at) < FOLLOWUP_SNOOZE_DAYS) return null
+  return age
+}
+const queue = computed(() => {
+  const base = orders.value
+    .filter((x) => new Date(x.created_at).getFullYear() === yearFilter.value)
+    .filter((x) => typeFilter.value === 'all' || x.type === typeFilter.value)
+  const oldestFirst = (a: AdminOrder, b: AdminOrder) => statusAnchor(a).localeCompare(statusAnchor(b))
+  return {
+    action: base.filter((o) => bucketOf(o) === 'action').sort(oldestFirst),
+    waiting: base.filter((o) => bucketOf(o) === 'waiting').sort(oldestFirst),
+    archived: base.filter((o) => bucketOf(o) === 'archived'),
+  }
+})
+const actionCount = computed(() => orders.value.filter((o) => bucketOf(o) === 'action').length)
+const showArchived = ref(false)
+interface QueueSection {
+  key: 'action' | 'waiting' | 'archived'
+  label: string
+  sub: string
+  orders: AdminOrder[]
+  empty: string
+}
+const sections = computed<QueueSection[]>(() => [
+  { key: 'action', label: 'Needs action', sub: 'The next move is yours — oldest first.', orders: queue.value.action, empty: 'Queue’s clear — nothing waiting on you.' },
+  { key: 'waiting', label: 'Waiting on Galls', sub: 'Placed and on the way. Anything that sits too long gets flagged below.', orders: queue.value.waiting, empty: 'No open Galls orders.' },
+  { key: 'archived', label: 'Archived', sub: 'Delivered, paid out, denied or cancelled.', orders: queue.value.archived, empty: 'Nothing archived this year.' },
+])
+
+async function addFollowUp(o: AdminOrder) {
+  const note = window.prompt(
+    `${o.account?.name ?? 'This order'} — ${daysSince(statusAnchor(o))} days in “${o.status}”.\nWhat’s the latest? (e.g. backordered until January; lost — reordered; waiting on Galls)`,
+    o.follow_up_note ?? '',
+  )
+  if (note === null) return
+  const now = new Date().toISOString()
+  if (!auth.usingDevStub)
+    await supabase.from('uniform_orders').update({ follow_up_note: note.trim() || null, followed_up_at: now }).eq('id', o.id)
+  o.follow_up_note = note.trim() || null
+  o.followed_up_at = now
+}
 function confirmedTotal(o: AdminOrder) { return o.uniform_order_items.reduce((s, i) => s + Number(i.final_price ?? 0), 0) }
 function reimbTotal(o: AdminOrder) { return o.uniform_order_items.reduce((s, i) => s + Number(i.amount ?? 0), 0) }
 function canCancel(o: AdminOrder) { return o.uniform_order_items.every((i) => i.status === 'pending') }
@@ -161,6 +241,11 @@ async function syncOrderStatus(o: AdminOrder) {
   else if (all(['denied', 'cancelled'])) s = 'denied'
   if (s !== o.status) {
     o.status = s
+    /* Mirror the DB trigger: a real status move restarts the stale
+       clock and clears the follow-up note. */
+    o.status_changed_at = new Date().toISOString()
+    o.followed_up_at = null
+    o.follow_up_note = null
     if (!auth.usingDevStub) await supabase.from('uniform_orders').update({ status: s }).eq('id', o.id)
   }
 }
@@ -412,8 +497,6 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
   r.decided_at = now
   if (approve) await loadAdmin()
 }
-
-const STATUS_FILTERS = ['all', 'pending', 'ordered', 'received', 'notified', 'delivered', 'approved', 'issued', 'denied', 'cancelled']
 </script>
 
 <template>
@@ -429,7 +512,7 @@ const STATUS_FILTERS = ['all', 'pending', 'ordered', 'received', 'notified', 'de
     <template v-else>
       <header class="uad__head">
         <h1 class="uad__title display">Uniform Admin</h1>
-        <span v-if="pendingCount" class="uad__pending">{{ pendingCount }} pending</span>
+        <span v-if="actionCount" class="uad__pending">{{ actionCount }} need{{ actionCount === 1 ? 's' : '' }} action</span>
       </header>
 
       <div class="uad__tabs">
@@ -454,30 +537,51 @@ const STATUS_FILTERS = ['all', 'pending', 'ordered', 'received', 'notified', 'de
             </button>
           </div>
           <div class="uad__fgroup">
-            <select v-model="statusFilter" class="uad__select" aria-label="Status filter">
-              <option v-for="s in STATUS_FILTERS" :key="s" :value="s">{{ s === 'all' ? 'All statuses' : s }}</option>
-            </select>
             <select v-model.number="yearFilter" class="uad__select" aria-label="Year filter">
               <option v-for="y in orderYears" :key="y" :value="y">{{ y }}{{ y < currentYear ? ' (archived)' : '' }}</option>
             </select>
           </div>
-          <span class="uad__count">{{ filteredOrders.length }} orders</span>
         </div>
 
-        <p v-if="filteredOrders.length === 0" class="uad__empty">No orders match the filters.</p>
-        <div v-else class="uad__orders">
-          <div v-for="o in filteredOrders" :key="o.id" class="uad__order">
+        <section v-for="sec in sections" :key="sec.key" class="uad__qsec">
+          <button
+            v-if="sec.key === 'archived'"
+            type="button"
+            class="uad__qhead uad__qhead--btn"
+            @click="showArchived = !showArchived"
+          >
+            {{ sec.label }} <span class="uad__qnum">{{ sec.orders.length }}</span>
+            <ChevronDown :size="14" class="uad__chev" :class="{ 'uad__chev--open': showArchived }" />
+          </button>
+          <h2 v-else class="uad__qhead">
+            {{ sec.label }} <span class="uad__qnum" :class="{ 'uad__qnum--hot': sec.key === 'action' && sec.orders.length }">{{ sec.orders.length }}</span>
+          </h2>
+          <template v-if="sec.key !== 'archived' || showArchived">
+            <p class="uad__qsub">{{ sec.sub }}</p>
+            <p v-if="sec.orders.length === 0" class="uad__qempty">{{ sec.empty }}</p>
+            <div v-else class="uad__orders">
+          <div v-for="o in sec.orders" :key="o.id" class="uad__order" :class="{ 'uad__order--stale': staleAge(o) }">
             <button type="button" class="uad__order-hd" @click="toggleOrder(o)">
               <span class="uad__type" :class="`uad__type--${o.type}`">{{ o.type === 'request' ? 'Galls' : 'Reimburse' }}</span>
               <div class="uad__order-emp">
                 <span class="uad__order-name">{{ o.account?.name ?? '—' }}</span>
                 <span class="uad__order-date">{{ fmtOrderDate(o.created_at) }} · {{ o.uniform_order_items.length }} item{{ o.uniform_order_items.length === 1 ? '' : 's' }}</span>
+                <span v-if="sec.key === 'action' && nextStep(o)" class="uad__next">→ {{ nextStep(o) }}</span>
+                <span v-if="staleAge(o)" class="uad__stale-chip">{{ staleAge(o) }} days in “{{ o.status }}” — needs an update</span>
+                <span v-else-if="o.follow_up_note && sec.key !== 'archived'" class="uad__fnote">“{{ o.follow_up_note }}” · {{ fmtOrderDate(o.followed_up_at!) }}</span>
               </div>
               <span class="uad__status" :class="`uad__status--${o.status}`">{{ o.status }}</span>
               <ChevronDown :size="15" class="uad__chev" :class="{ 'uad__chev--open': expandedId === o.id }" />
             </button>
 
             <div v-if="expandedId === o.id" class="uad__panel">
+              <div v-if="staleAge(o)" class="uad__stalebar">
+                <span>
+                  No movement for {{ staleAge(o) }} days — lost? backordered?
+                  <template v-if="o.follow_up_note"> Last note: “{{ o.follow_up_note }}”.</template>
+                </span>
+                <button type="button" class="uad__act" @click="addFollowUp(o)">{{ o.follow_up_note ? 'Update the note' : 'Add an update' }}</button>
+              </div>
               <p v-if="o.notes" class="uad__notes">“{{ o.notes }}”</p>
 
               <!-- Galls items -->
@@ -563,7 +667,9 @@ const STATUS_FILTERS = ['all', 'pending', 'ordered', 'received', 'notified', 'de
               </template>
             </div>
           </div>
-        </div>
+            </div>
+          </template>
+        </section>
       </template>
 
       <!-- ── EMPLOYEES ──────────────────────────────────────────────── -->
@@ -688,6 +794,30 @@ const STATUS_FILTERS = ['all', 'pending', 'ordered', 'received', 'notified', 'de
 .uad__count { margin-left: auto; font-size: 12px; color: var(--color-muted); }
 .uad__empty { padding: 30px 0; font-size: 13px; color: var(--color-muted); text-align: center; }
 .uad__hint { margin-top: 12px; font-size: 12px; color: var(--color-muted); }
+
+/* Work-queue sections */
+.uad__qsec { margin-bottom: 22px; }
+.uad__qhead {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 2px;
+  font-size: 12px; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase;
+  color: var(--color-ink); border-bottom: 2px solid var(--color-ink); padding-bottom: 5px;
+}
+.uad__qhead--btn { width: 100%; font: inherit; font-size: 12px; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase; background: none; border: none; border-bottom: 2px solid var(--color-line); color: var(--color-muted); padding: 0 0 5px; cursor: pointer; text-align: left; }
+.uad__qhead--btn:hover { color: var(--color-ink); }
+.uad__qnum { font-size: 11px; font-weight: 700; color: var(--color-muted); border: 1px solid var(--color-line); border-radius: 20px; padding: 1px 8px; }
+.uad__qnum--hot { color: #fff; background: #182644; border-color: #182644; }
+.uad__qsub { font-size: 11.5px; color: var(--color-muted); margin: 5px 0 10px; }
+.uad__qempty { font-size: 12.5px; color: var(--color-muted); padding: 4px 0 8px; }
+.uad__next { font-size: 11px; font-weight: 700; color: #8a6a1d; }
+.uad__stale-chip { font-size: 11px; font-weight: 700; color: #8a2b2b; }
+.uad__fnote { font-size: 11px; color: var(--color-muted); font-style: italic; }
+.uad__order--stale { border-color: color-mix(in oklab, #8a2b2b 45%, var(--color-surface)); }
+.uad__stalebar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  font-size: 12px; color: #8a2b2b; background: color-mix(in oklab, #8a2b2b 7%, var(--color-surface));
+  border: 1px solid color-mix(in oklab, #8a2b2b 30%, var(--color-surface));
+  padding: 8px 10px; margin: 4px 0 10px;
+}
 
 .uad__orders { display: flex; flex-direction: column; gap: 8px; }
 .uad__order { border: 1px solid var(--color-line); background: var(--color-surface); }

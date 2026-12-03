@@ -35,9 +35,14 @@ export interface FtepDayRow {
   counts: boolean
   /** Counted because the trainee covered the medic seat on their own
    *  scheduled rotation day (Chief filled an open spot with them) —
-   *  no FTO aboard, but progress shouldn't stall (Justin, 2026-12-02).
+   *  progress shouldn't stall (Justin, 2026-12-02). Applies with no
+   *  FTO aboard, or with only an EMT/AEMT FTO in a paramedic phase.
    *  Overtime pickups on an off-platoon day and events never credit. */
   coveredMedic: boolean
+  /** An EMT/AEMT-level FTO was aboard but doesn't qualify for this
+   *  phase (paramedic phases need a paramedic FTO — the only basic-FTO
+   *  windows are the EMT track and P1C Operations Orientation). */
+  basicFtoOnly: boolean
   future: boolean
   dor: 'submitted' | 'missing' | 'upcoming'
   /** The matching counting DOR (±1 day — 24-hr shifts), for the ledger link. */
@@ -213,10 +218,20 @@ export async function buildFtepTimeline(
     othersByDateUnit.get(k)!.push(s)
   }
 
-  function isFto(userId: string): boolean {
+  /* FTO classification by scheduling credential. An EMT/AEMT FTO only
+     qualifies on the EMT track and in P1C Operations Orientation
+     (the printed checklist's "1 tour · EMT FTO") — every other
+     paramedic-track phase needs a paramedic-level FTO (Justin,
+     2026-12-02: Maddie White's EMT-FTO days were crediting Dennis Ho's
+     P1→P2 count). Anything not EMT/AEMT-prefixed reads as paramedic. */
+  type FtoLevel = 'paramedic' | 'basic'
+  function ftoLevel(userId: string): FtoLevel | null {
     const cred = sched.personById.value.get(userId)?.credential ?? ''
-    if (cred.endsWith('-FTO')) return true
-    return pipeline.allPeople.value.find((p) => p.userId === userId)?.record.isFto ?? false
+    const flagged =
+      cred.endsWith('-FTO') ||
+      (pipeline.allPeople.value.find((p) => p.userId === userId)?.record.isFto ?? false)
+    if (!flagged) return null
+    return /^(EMT|AEMT)/i.test(cred) ? 'basic' : 'paramedic'
   }
 
   /* Counting DORs by eval date; a shift day matches ±1 (24-hr shifts
@@ -256,29 +271,44 @@ export async function buildFtepTimeline(
      events/time-off/student rows are already filtered out above. */
   const traineeShift = sched.personById.value.get(person.userId)?.shift ?? null
   const MEDIC_SEAT = /paramedic|medic|aic/i
+  /* Per-date raw facts kept aside for the phase-aware qualification
+     pass below (it needs phaseKey, which isn't assigned yet here). */
+  const dayFacts = new Map<string, { para: boolean; basic: boolean; medicSeat: boolean }>()
   const dayRows: FtepDayRow[] = [...byDate.entries()]
     .map(([dateIso, d]) => {
-      const ftos = new Map<string, string>()
+      const ftos = new Map<string, { name: string; level: FtoLevel }>()
       for (const seg of d.segs) {
         for (const o of othersByDateUnit.get(`${dateIso}|${seg.unitId}`) ?? []) {
           const overlap = Math.min(seg.endMs, o.endMs) - Math.max(seg.startMs, o.startMs)
-          if (overlap < MIN_OVERLAP_MS || !isFto(o.userId)) continue
-          ftos.set(o.userId, sched.personById.value.get(o.userId)?.fullName ?? 'FTO')
+          if (overlap < MIN_OVERLAP_MS) continue
+          const level = ftoLevel(o.userId)
+          if (!level) continue
+          ftos.set(o.userId, {
+            name: sched.personById.value.get(o.userId)?.fullName ?? 'FTO',
+            level,
+          })
         }
       }
-      const coveredMedic =
-        ftos.size === 0 &&
+      const para = [...ftos.values()].some((f) => f.level === 'paramedic')
+      const basic = [...ftos.values()].some((f) => f.level === 'basic')
+      /* Trainee held the medic seat on their OWN rotation day — the
+         platoon test is the overtime/swap guard (an off-platoon pickup
+         never credits); events/time-off are already filtered out. */
+      const medicSeat =
         traineeShift !== null &&
         platoonFor(dateIso) === traineeShift &&
         d.segs.some((s) => s.unitId && MEDIC_SEAT.test(s.source))
+      dayFacts.set(dateIso, { para, basic, medicSeat })
+      const coveredMedic = ftos.size === 0 && medicSeat
       const future = dateIso > today
       const dorReport = future ? null : dorNearDate(dateIso)
       return {
         dateIso,
         unitCode: unitById.get(d.unitId)?.code ?? '',
-        ftoNames: [...ftos.values()],
+        ftoNames: [...ftos.values()].map((f) => f.name),
         counts: ftos.size > 0 || coveredMedic,
         coveredMedic,
+        basicFtoOnly: false,
         future,
         dor: future ? ('upcoming' as const) : dorReport ? ('submitted' as const) : ('missing' as const),
         dorReportId: dorReport?.id ?? null,
@@ -310,6 +340,7 @@ export async function buildFtepTimeline(
         ftoNames: [],
         counts: true,
         coveredMedic: false,
+        basicFtoOnly: false,
         future: false,
         dor: dorReport ? 'submitted' : 'missing',
         dorReportId: dorReport?.id ?? null,
@@ -340,6 +371,25 @@ export async function buildFtepTimeline(
   }
   for (const d of dayRows) {
     if (!d.future) d.phaseKey = phaseFor(d.dateIso)
+  }
+
+  /* Phase-aware FTO qualification (Justin, 2026-12-02). An EMT/AEMT
+     FTO qualifies only on the EMT track and in P1C phase 1 (Operations
+     Orientation). In any later paramedic phase a basic FTO aboard
+     means the TRAINEE was the lead medic, so the day credits only by
+     the covered-medic rule: medic seat on their own rotation day
+     (a coverage move) — a swap or OT pickup never counts. Runs after
+     phase allocation because it needs phaseKey; hand overrides win. */
+  const basicFtoOk = (phaseKey: string | null): boolean =>
+    transition === 'EC_EMT' || (transition === 'P1C_P1' && phaseKey === 'phase1')
+  for (const d of dayRows) {
+    if (d.future || d.overridden) continue
+    const f = dayFacts.get(d.dateIso)
+    if (!f) continue // synthetic override rows carry no schedule facts
+    const ftoQualifies = f.para || (f.basic && basicFtoOk(d.phaseKey))
+    d.coveredMedic = !ftoQualifies && f.medicSeat
+    d.basicFtoOnly = !ftoQualifies && f.basic
+    d.counts = ftoQualifies || d.coveredMedic
   }
 
   /* Projection: walk the trainee's REAL scheduled days (Guide v1.2 —

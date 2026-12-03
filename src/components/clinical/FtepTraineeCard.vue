@@ -153,6 +153,23 @@ function fmt(iso: string | null): string {
   return new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
+/** Ledger "who trained" cell. An EMT/AEMT FTO aboard in a paramedic
+ *  phase means the trainee WAS the medic: the day credits (or not) by
+ *  the covered-medic rule, and the cell says why. */
+function ftoCell(d: FtepDayRow): string {
+  if (d.coveredMedic) {
+    return d.ftoNames.length
+      ? `covered the medic seat (${d.ftoNames.join(', ')} aboard)`
+      : 'covered the medic seat'
+  }
+  if (d.ftoNames.length) {
+    return d.basicFtoOnly
+      ? `${d.ftoNames.join(', ')} — EMT/AEMT FTO; this phase needs a medic FTO`
+      : `FTO ${d.ftoNames.join(', ')}`
+  }
+  return 'no FTO aboard'
+}
+
 /** Whole-track day totals (standard path), not per-phase — the phase
  *  splits confused everyone (Justin, 2026-12-02): the headline is
  *  "days ridden of the standard path", min/max ride underneath. */
@@ -592,7 +609,7 @@ const menuOpen = ref(false)
             <tr v-for="d in ledger.past" :key="d.dateIso" :class="{ 'tc__mutrow': !d.counts }">
               <td class="tc__dd">{{ fmt(d.dateIso) }}</td>
               <td>{{ d.unitCode || (d.overridden ? 'manual' : '—') }}</td>
-              <td>{{ d.ftoNames.length ? `FTO ${d.ftoNames.join(', ')}` : d.coveredMedic ? 'covered the medic seat' : 'no FTO aboard' }}</td>
+              <td>{{ ftoCell(d) }}</td>
               <td>
                 <button v-if="d.dorReportId" type="button" class="tc__lnk" :disabled="pdfBusy" @click="viewDor(d.dorReportId)">
                   DOR{{ d.dorDayNo ? ` #${d.dorDayNo}` : '' }}
@@ -649,10 +666,11 @@ const menuOpen = ref(false)
         </table>
       </div>
       <div class="tc__note">
-        A date counts when an FTO is aboard, or when the trainee covered the medic seat on their
-        scheduled rotation day (filling an open spot doesn't stall progress — overtime pickups and
-        events never credit). Exclude one (e.g. rode as a third) or count an edge case — totals and
-        the eligibility projection recompute.
+        A date counts when a qualifying FTO is aboard (paramedic phases need a medic-level FTO;
+        an EMT/AEMT FTO qualifies only on the EMT track and P1C operations orientation), or when
+        the trainee covered the medic seat on their scheduled rotation day (filling an open spot
+        doesn't stall progress — swaps, overtime pickups and events never credit). Exclude one
+        (e.g. rode as a third) or count an edge case — totals and the projection recompute.
       </div>
     </div>
 

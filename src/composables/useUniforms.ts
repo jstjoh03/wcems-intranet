@@ -59,6 +59,13 @@ export interface UniformOrder {
   reimbursement_issued_by: string | null
   reimbursement_method: string | null
   created_at: string
+  /* Stale-queue tracking (admin view only; a DB trigger bumps
+     status_changed_at on every status move and clears the follow-up).
+     followed_up_at / follow_up_note hold the admin's "backordered /
+     lost / reordered" update so slow orders don't sit unnoticed. */
+  status_changed_at?: string
+  followed_up_at?: string | null
+  follow_up_note?: string | null
   uniform_order_items: UniformOrderItem[]
 }
 
@@ -133,9 +140,30 @@ const DEV_ORDERS: UniformOrder[] = [
     id: 'o1', account_id: 'dev-acct', type: 'request', status: 'ordered', receipt_path: null,
     notes: null, denial_reason: null, balance_deducted: false,
     reimbursement_issued_at: null, reimbursement_issued_by: null, reimbursement_method: null,
-    created_at: '2026-11-14T16:00:00Z',
+    created_at: '2026-10-20T16:00:00Z', status_changed_at: '2026-10-22T16:00:00Z',
+    followed_up_at: null, follow_up_note: null,
     uniform_order_items: [
       { id: 'i1', order_id: 'o1', item_name: 'Propper 1/4 Zip Soft Shell Job Shirt', item_url: 'https://www.galls.com/propper-1-4-zip-long-sleeve-soft-shell-job-shirt', size: 'L', qty: 1, amount: null, final_price: 77.74, tracking_number: '1Z999AA10123456784', status: 'ordered', denial_reason: null, is_jacket: false, jacket_benefit: false, notified_at: null, notified_by: null, delivered_at: null, delivered_by: null, delivery_method: null },
+    ],
+  },
+  {
+    id: 'o2', account_id: 'dev-acct', type: 'request', status: 'pending', receipt_path: null,
+    notes: null, denial_reason: null, balance_deducted: false,
+    reimbursement_issued_at: null, reimbursement_issued_by: null, reimbursement_method: null,
+    created_at: '2026-11-30T14:00:00Z', status_changed_at: '2026-11-30T14:00:00Z',
+    followed_up_at: null, follow_up_note: null,
+    uniform_order_items: [
+      { id: 'i2', order_id: 'o2', item_name: '5.11 Taclite Pro Pants (navy)', item_url: 'https://www.galls.com/511-taclite-pro-pants', size: '34x32', qty: 2, amount: null, final_price: null, tracking_number: null, status: 'pending', denial_reason: null, is_jacket: false, jacket_benefit: false, notified_at: null, notified_by: null, delivered_at: null, delivered_by: null, delivery_method: null },
+    ],
+  },
+  {
+    id: 'o3', account_id: 'dev-acct', type: 'request', status: 'delivered', receipt_path: null,
+    notes: null, denial_reason: null, balance_deducted: true,
+    reimbursement_issued_at: null, reimbursement_issued_by: null, reimbursement_method: null,
+    created_at: '2026-09-02T10:00:00Z', status_changed_at: '2026-09-18T10:00:00Z',
+    followed_up_at: null, follow_up_note: null,
+    uniform_order_items: [
+      { id: 'i3', order_id: 'o3', item_name: 'Galls G-Tac Performance Polo', item_url: 'https://www.galls.com/galls-g-tac-polo', size: 'L', qty: 2, amount: null, final_price: 64.0, tracking_number: null, status: 'delivered', denial_reason: null, is_jacket: false, jacket_benefit: false, notified_at: '2026-09-15T10:00:00Z', notified_by: 'Laurel', delivered_at: '2026-09-18T10:00:00Z', delivered_by: 'Laurel', delivery_method: 'picked_up' },
     ],
   },
 ]
