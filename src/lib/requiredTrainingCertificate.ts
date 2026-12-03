@@ -3,17 +3,20 @@ import jsPDF from 'jspdf'
 /**
  * Auto-generated PDF certificate for required-training completion.
  *
- * Layout philosophy:
- *  - Navy outer frame + a thin gold inner frame. No bisecting red
- *    lines (the old design had a continuous bottom red line that cut
- *    straight through the cursive signatures).
- *  - Header band at the top with the agency / office branding.
- *  - WCEMS patch as a focal element under the header.
- *  - Clean typographic hierarchy: title → recipient → module → date.
- *  - Per-column gold rule UNDER each signature with breathing room
- *    above, so the cursive strokes never touch the rule.
- *  - Three command-staff cursive signatures rendered to canvas then
- *    embedded as PNG. Same source-of-truth name+title pairs as before.
+ * Visual language ported from the CE certificate's 2026-12-01 redesign
+ * (Justin: the TraumaGel cert surfaced that this file still used the
+ * older flat-band layout, 2026-12-03):
+ *  - Deep navy gradient header band with the gold shimmer hairline,
+ *    not a flat bar with hard gold rules.
+ *  - Patch INSIDE the band at the left; wordmark centered on the PAGE
+ *    axis (white over the gold sub-line).
+ *  - Serif display faces (Times = jsPDF's built-in serif) for the
+ *    title, recipient and module; one consistent sans for support.
+ *  - "THIS CERTIFIES THAT" lead-in that reads as one sentence with
+ *    the name and the completion line.
+ *  - Per-column gold rule UNDER each cursive signature; the date
+ *    flourish owns the footer center and the verification id sits
+ *    quietly on the same baseline at the right.
  *
  * Returns the jsPDF instance — caller decides whether to .save()
  * (auto-download) or .output('datauristring') (POST to a backend).
@@ -22,10 +25,8 @@ import jsPDF from 'jspdf'
 /* ── Palette (WCEMS) ─────────────────────────────────────────────── */
 const NAVY: [number, number, number] = [15, 26, 51]
 const NAVY_DEEP: [number, number, number] = [9, 17, 34]
-const INK: [number, number, number] = [25, 35, 60]
 const INK_SOFT: [number, number, number] = [71, 85, 105]
 const MUTED: [number, number, number] = [120, 130, 150]
-const PALE: [number, number, number] = [185, 195, 215]
 const GOLD: [number, number, number] = [201, 167, 92]
 const GOLD_SOFT: [number, number, number] = [225, 205, 152]
 const PAPER: [number, number, number] = [253, 252, 248]
@@ -42,8 +43,8 @@ const COMMAND_STAFF_SIGS: SigDef[] = [
 ]
 
 /* Render a cursive name to a transparent canvas and return a PNG data
-   URL. Bottom-anchored baseline with 8pt of clearance below it so
-   descenders never touch whatever the certificate places under it. */
+   URL. Bottom-anchored baseline with clearance below it so descenders
+   never touch whatever the certificate places under it. */
 function makeCursiveSig(name: string, w = 280, h = 56): string {
   const c = document.createElement('canvas')
   c.width = w * 2
@@ -61,9 +62,6 @@ function makeCursiveSig(name: string, w = 280, h = 56): string {
     sz -= 1
     ctx.font = `italic ${sz}px ${fonts}`
   }
-  /* Baseline at h - 10: leaves room for descenders without clipping
-     them AND gives the certificate space to draw a line BELOW the
-     canvas without the strokes touching it. */
   ctx.fillText(name, 6, h - 10)
   return c.toDataURL('image/png')
 }
@@ -96,7 +94,7 @@ export interface CertificateInput {
   completionDate?: Date
   /** Optional logo URL — defaults to the WCEMS patch at the site root. */
   logoUrl?: string
-  /** Optional verification id printed in the corner (e.g. last-8 of
+  /** Optional verification id printed in the footer (e.g. last-8 of
    *  the completion row's UUID). */
   verificationId?: string
 }
@@ -116,101 +114,107 @@ export async function generateRequiredTrainingCertificate(
   })
 
   /* ── Frame ────────────────────────────────────────────────────── */
-  /* Outer navy band (acts as the "border") */
   doc.setFillColor(...NAVY)
   doc.rect(0, 0, W, H, 'F')
-
-  /* Paper field */
   doc.setFillColor(...PAPER)
   doc.rect(14, 14, W - 28, H - 28, 'F')
-
-  /* Thin gold inner frame */
   doc.setDrawColor(...GOLD)
   doc.setLineWidth(0.6)
   doc.rect(24, 24, W - 48, H - 48)
 
-  /* Subtle gold corner marks (top-left, top-right, bottom-left, bottom-right) */
+  /* Corner marks */
   doc.setDrawColor(...GOLD)
   doc.setLineWidth(1.5)
   const cornerLen = 18
-  // top-left
   doc.line(34, 38, 34 + cornerLen, 38)
   doc.line(34, 38, 34, 38 + cornerLen)
-  // top-right
   doc.line(W - 34, 38, W - 34 - cornerLen, 38)
   doc.line(W - 34, 38, W - 34, 38 + cornerLen)
-  // bottom-left
   doc.line(34, H - 38, 34 + cornerLen, H - 38)
   doc.line(34, H - 38, 34, H - 38 - cornerLen)
-  // bottom-right
   doc.line(W - 34, H - 38, W - 34 - cornerLen, H - 38)
   doc.line(W - 34, H - 38, W - 34, H - 38 - cornerLen)
 
-  /* ── Header band ──────────────────────────────────────────────── */
-  const headerY = 56
-  const headerH = 56
-  doc.setFillColor(...NAVY_DEEP)
-  doc.rect(60, headerY, W - 120, headerH, 'F')
-  /* Thin gold rule above + below the header band for elegance. */
-  doc.setDrawColor(...GOLD)
-  doc.setLineWidth(0.5)
-  doc.line(60, headerY, W - 60, headerY)
-  doc.line(60, headerY + headerH, W - 60, headerY + headerH)
+  /* Header band — deep navy 135° gradient with the gold shimmer
+   *  hairline fading in from the edges. jsPDF has no gradients, so
+   *  both are approximated with thin interpolated strips. */
+  const headerY = 52
+  const headerH = 96
+  const bandX = 60
+  const bandW = W - 120
+  const lerp = (a: readonly number[], b: readonly number[], t: number) =>
+    [0, 1, 2].map((i) => Math.round(a[i] + (b[i] - a[i]) * t)) as [number, number, number]
+  const BAND_FROM: [number, number, number] = [27, 38, 68]
+  const BAND_TO: [number, number, number] = NAVY_DEEP
+  const steps = 64
+  for (let i = 0; i < steps; i++) {
+    const t = i / (steps - 1)
+    doc.setFillColor(...lerp(BAND_FROM, BAND_TO, t))
+    doc.rect(bandX + (bandW * i) / steps, headerY, bandW / steps + 0.8, headerH, 'F')
+  }
+  const SHIMMER_EDGE: [number, number, number] = [200, 164, 77]
+  const SHIMMER_PEAK: [number, number, number] = [232, 203, 114]
+  for (let i = 0; i < steps; i++) {
+    const t = i / (steps - 1)
+    const base = lerp(BAND_FROM, BAND_TO, t)
+    const glow = Math.pow(Math.sin(Math.PI * t), 0.7)
+    const gold = lerp(SHIMMER_EDGE, SHIMMER_PEAK, Math.sin(Math.PI * t))
+    doc.setFillColor(...lerp(base, gold, glow))
+    doc.rect(bandX + (bandW * i) / steps, headerY + headerH - 1.4, bandW / steps + 0.8, 1.4, 'F')
+  }
 
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(13)
-  doc.setTextColor(...GOLD)
-  doc.text('WALLER COUNTY EMERGENCY MEDICAL SERVICES', W / 2, headerY + 22, {
-    align: 'center',
-  })
-  doc.setFont('helvetica', 'normal')
-  doc.setFontSize(9.5)
-  doc.setTextColor(225, 225, 235)
-  doc.text('Office of Medical Education & Training', W / 2, headerY + 40, {
-    align: 'center',
-  })
-
-  /* ── Patch ────────────────────────────────────────────────────── */
+  /* Patch inside the band at the left; wordmark on the page axis. */
+  const patchSize = 74
+  const patchX = bandX + 22
   const logoUrl =
     input.logoUrl ??
     (typeof window !== 'undefined' ? `${window.location.origin}/wcems-patch.png` : null)
   if (logoUrl) {
     const logoB64 = await loadImageAsBase64(logoUrl)
     if (logoB64) {
-      const lSize = 64
-      doc.addImage(logoB64, 'PNG', W / 2 - lSize / 2, headerY + headerH + 14, lSize, lSize)
+      doc.addImage(logoB64, 'PNG', patchX, headerY + (headerH - patchSize) / 2, patchSize, patchSize)
     }
   }
 
-  /* ── Title ────────────────────────────────────────────────────── */
-  const titleY = 230
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(36)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(14.5)
+  doc.setTextColor(255, 255, 255)
+  doc.text('WALLER COUNTY EMERGENCY MEDICAL SERVICES', W / 2, headerY + 44, {
+    align: 'center',
+    charSpace: 2.2,
+  })
+  doc.setFontSize(8.5)
+  doc.setTextColor(...GOLD_SOFT)
+  doc.text('TRAINING AND EDUCATION', W / 2, headerY + 62, {
+    align: 'center',
+    charSpace: 1.8,
+  })
+
+  /* ── Title — serif display face ───────────────────────────────── */
+  const titleY = 212
+  doc.setFont('times', 'normal')
+  doc.setFontSize(38)
   doc.setTextColor(...NAVY)
   doc.text('Certificate of Completion', W / 2, titleY, { align: 'center' })
 
-  /* Gold ornament under title — three dots */
   doc.setFillColor(...GOLD)
   const dotSize = 1.8
   ;[-12, 0, 12].forEach((dx) => {
-    doc.circle(W / 2 + dx, titleY + 14, dotSize, 'F')
+    doc.circle(W / 2 + dx, titleY + 24, dotSize, 'F')
   })
 
-  /* ── Presented-to label ───────────────────────────────────────── */
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(10)
   doc.setTextColor(...MUTED)
-  /* Tracked letter-spacing fake via padding spaces. */
-  doc.text('PRESENTED TO', W / 2, titleY + 36, { align: 'center', charSpace: 2 })
+  doc.text('THIS CERTIFIES THAT', W / 2, titleY + 56, { align: 'center', charSpace: 2 })
 
-  /* ── Recipient name ───────────────────────────────────────────── */
-  const nameY = titleY + 78
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(30)
+  /* ── Recipient name — serif ───────────────────────────────────── */
+  const nameY = titleY + 94
+  doc.setFont('times', 'normal')
+  doc.setFontSize(33)
   doc.setTextColor(...NAVY)
   doc.text(input.employeeName, W / 2, nameY, { align: 'center' })
 
-  /* Gold tapered underline under the name */
   const nameWidth = Math.max(180, doc.getTextWidth(input.employeeName) + 60)
   doc.setDrawColor(...GOLD)
   doc.setLineWidth(1.2)
@@ -218,24 +222,21 @@ export async function generateRequiredTrainingCertificate(
   doc.setLineWidth(0.4)
   doc.line(W / 2 - nameWidth / 2, nameY + 12, W / 2 + nameWidth / 2, nameY + 12)
 
-  /* ── Body copy ────────────────────────────────────────────────── */
+  /* ── Body ─────────────────────────────────────────────────────── */
   doc.setFont('helvetica', 'normal')
-  doc.setFontSize(12)
+  doc.setFontSize(11.5)
   doc.setTextColor(...INK_SOFT)
-  doc.text(
-    'has successfully completed the required training module',
-    W / 2,
-    nameY + 40,
-    { align: 'center' },
-  )
+  doc.text('has successfully completed the required training module', W / 2, nameY + 38, {
+    align: 'center',
+  })
 
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(17)
-  doc.setTextColor(...INK)
-  doc.text(input.moduleTitle, W / 2, nameY + 68, { align: 'center' })
+  doc.setFont('times', 'normal')
+  doc.setFontSize(19)
+  doc.setTextColor(...NAVY)
+  doc.text(input.moduleTitle, W / 2, nameY + 66, { align: 'center' })
 
   doc.setFont('helvetica', 'normal')
-  doc.setFontSize(11)
+  doc.setFontSize(10.5)
   doc.setTextColor(...INK_SOFT)
   doc.text(
     'and has attested to reviewing and understanding the content presented.',
@@ -244,33 +245,26 @@ export async function generateRequiredTrainingCertificate(
     { align: 'center' },
   )
 
-  /* ── Signature block ──────────────────────────────────────────── */
-  /* Three columns, centered. Per-column gold rule UNDER the
-     signature image (with breathing room) — no continuous line that
-     could cut through anything. */
-  const sigBottomY = H - 90 // baseline of the gold rule under the signatures
-  const sigImgH = 48
-  const colW = 200
-  const gapW = 28
-  const totalW = colW * 3 + gapW * 2
+  /* ── Signature block — three compact columns ──────────────────── */
+  const sigBottomY = H - 95
+  const sigImgH = 38
+  const colW = 158
+  const gapW = 22
+  const totalW = colW * COMMAND_STAFF_SIGS.length + gapW * (COMMAND_STAFF_SIGS.length - 1)
   const startX = W / 2 - totalW / 2
 
   COMMAND_STAFF_SIGS.forEach((s, i) => {
     const lx = startX + i * (colW + gapW)
     const cx = lx + colW / 2
 
-    /* Cursive image. Bottom of canvas sits 4pt ABOVE the rule so the
-       gold line has visible breathing room — no descender crosses. */
     const imgBottom = sigBottomY - 4
     const img = makeCursiveSig(s.name, colW, sigImgH)
     if (img) doc.addImage(img, 'PNG', lx, imgBottom - sigImgH, colW, sigImgH)
 
-    /* Hairline gold rule per column */
     doc.setDrawColor(...GOLD_SOFT)
     doc.setLineWidth(0.5)
     doc.line(lx, sigBottomY, lx + colW, sigBottomY)
 
-    /* Title (caps small) */
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(8.5)
     doc.setTextColor(...MUTED)
@@ -279,14 +273,14 @@ export async function generateRequiredTrainingCertificate(
       charSpace: 0.6,
     })
 
-    /* Printed name */
     doc.setFont('helvetica', 'bold')
-    doc.setFontSize(10)
+    doc.setFontSize(9.5)
     doc.setTextColor(...NAVY)
-    doc.text(s.name, cx, sigBottomY + 28, { align: 'center' })
+    doc.text(s.name, cx, sigBottomY + 26, { align: 'center' })
   })
 
-  /* ── Date footer with ornamental flourishes ───────────────────── */
+  /* ── Footer — date flourish owns the center; verification id sits
+   *  quietly right-aligned on the same baseline. ─────────────────── */
   const dateY = H - 44
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(10)
@@ -311,14 +305,11 @@ export async function generateRequiredTrainingCertificate(
   )
   doc.text(dateText, W / 2, dateY, { align: 'center' })
 
-  /* ── Verification id (tiny, bottom-right inside the frame) ────── */
   if (input.verificationId) {
     doc.setFont('helvetica', 'normal')
-    doc.setFontSize(7)
-    doc.setTextColor(...PALE)
-    doc.text(`Verification ID: ${input.verificationId}`, W - 44, H - 30, {
-      align: 'right',
-    })
+    doc.setFontSize(8.5)
+    doc.setTextColor(...MUTED)
+    doc.text(`Verification ID: ${input.verificationId}`, W - 46, dateY, { align: 'right' })
   }
 
   return doc
