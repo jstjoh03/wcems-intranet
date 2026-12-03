@@ -19,11 +19,9 @@ import type {
  * read as policy, not data entry.
  */
 
-/** One signature slot on the Final Release Recommendation chain.
- *  Any of `keys`' stored rows satisfies it ("FTO or Supervisor" on the
- *  EC and P2 checklists); rows are written automatically when the
- *  in-portal Final Release Recommendation form is submitted with the
- *  matching role. */
+/** One advancement-recommendation slot. Any of `keys`' stored rows
+ *  satisfies it; rows are written automatically by useClinicalAutoWires
+ *  when in-portal Advancement Recommendation forms are on file. */
 export interface PetitionDef {
   label: string
   keys: string[]
@@ -71,13 +69,19 @@ const check = (key: string, label: string, hint?: string, section?: GateSection)
 const metric = (key: string, label: string, hint?: string, section?: GateSection): GateDef => ({ key, label, hint, kind: 'metric', section })
 const dateGate = (key: string, label: string, hint?: string, section?: GateSection): GateDef => ({ key, label, hint, kind: 'date', section })
 
-/* The three signature slots the printed checklists require on the
-   Final Release Recommendation (Standalone) form. Submitting the
-   in-portal form writes the matching petition row automatically. */
-const SIG_FTO: PetitionDef = { label: 'Evaluating FTO', keys: ['petition_fto'] }
-const SIG_FTO_OR_SUP: PetitionDef = { label: 'FTO / Supervisor', keys: ['petition_fto', 'petition_supervisor'] }
-const SIG_CDO: PetitionDef = { label: 'CDO', keys: ['petition_cdo'] }
-const SIG_ASST_CHIEF: PetitionDef = { label: 'Assistant Chief', keys: ['petition_asst_chief'] }
+/* The in-app Final Release step: TWO advancement recommendations on
+   file, from different recommenders (Justin, 2026-12-02). Any FTO at
+   the trainee's credential or above, any field supervisor, or the
+   clinical department may submit one. The CDO and Assistant Chief
+   signatures live on the PAPER final release form, never in the app.
+   Slots fill in submission order via useClinicalAutoWires (gate keys
+   petition_rec_1 / petition_rec_2); legacy petition_fto / _supervisor /
+   _cdo / _asst_chief rows are ignored, since the recommendations table
+   itself refills the slots. */
+const REC_SLOTS: PetitionDef[] = [
+  { label: 'Recommendation 1', keys: ['petition_rec_1'] },
+  { label: 'Recommendation 2', keys: ['petition_rec_2'] },
+]
 
 /* Credential sign-off package — the paperwork that closes a
    credentialing transition (Justin, 2026-09-01). Letters of
@@ -133,7 +137,7 @@ export const TRANSITIONS: Record<PipelineTransition, TransitionDef> = {
       check('badge_issued', 'New ID badge issued', 'shows the updated credential', 'after'),
       check('form_filed', 'Training packet filed in the clinical file', 'checklist · release form · exam + certificate · Driver Log · DOR/ICR record', 'after'),
     ],
-    petitionChain: [SIG_FTO_OR_SUP, SIG_CDO, SIG_ASST_CHIEF],
+    petitionChain: REC_SLOTS,
     includesAccess: false,
   },
   /* P1C → P1 — mirrors the printed "Credentialing Checklist · P1C to
@@ -155,7 +159,7 @@ export const TRANSITIONS: Record<PipelineTransition, TransitionDef> = {
       check('badge_issued', 'New ID badge issued', 'shows the updated credential', 'after'),
       check('form_filed', 'Training packet filed in the clinical file', 'checklist · release form · exam + certificate · megacode eval · CS acknowledgement · Driver Log · DOR/ICR record', 'after'),
     ],
-    petitionChain: [SIG_FTO, SIG_CDO, SIG_ASST_CHIEF],
+    petitionChain: REC_SLOTS,
     includesAccess: true,
   },
   /* P1 → P2 — mirrors the printed "Credentialing Checklist · P1 to P2"
@@ -179,7 +183,7 @@ export const TRANSITIONS: Record<PipelineTransition, TransitionDef> = {
       check('badge_issued', 'New ID badge issued', 'shows the updated credential', 'after'),
       check('form_filed', 'Training packet filed in the clinical file', 'checklist · release form · exam + certificate · megacode evaluations · DOR/call evaluation record', 'after'),
     ],
-    petitionChain: [SIG_FTO_OR_SUP, SIG_CDO, SIG_ASST_CHIEF],
+    petitionChain: REC_SLOTS,
     includesAccess: false,
   },
   /* Pre-rebuild requirement sets for people already mid-track when the
@@ -644,10 +648,9 @@ export function petitionItemsFor(r: PipelineRecord, rows: PipelineGateProgress[]
   const def = TRANSITIONS[transition]
   const byKey = new Map(rows.filter((g) => g.transition === transition).map((g) => [g.gateKey, g]))
   return def.petitionChain.map((sig) => {
-    /* Any of the slot's keys satisfies it ("FTO or Supervisor"): a
-       complete row wins, else the first stored one. Rows are written
-       automatically when the in-portal Final Release Recommendation
-       form is submitted with the matching role. */
+    /* Any of the slot's keys satisfies it: a complete row wins, else
+       the first stored one. Rows are written automatically by
+       useClinicalAutoWires as Advancement Recommendation forms land. */
     const rowsHere = sig.keys.map((k) => byKey.get(k)).filter((x) => !!x)
     const row = rowsHere.find((x) => x!.status === 'complete') ?? rowsHere[0] ?? null
     return {

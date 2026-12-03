@@ -105,7 +105,7 @@ function fmt(iso: string | null): string {
         <span class="cc__tick" :class="{ 'cc__tick--done': petitions.every((p) => p.status === 'complete') }">
           <Check v-if="petitions.every((p) => p.status === 'complete')" :size="12" :stroke-width="3" />
         </span>
-        <span class="cc__label">Final Release Recommendation signed</span>
+        <span class="cc__label">Advancement recommendations on file (2 required)</span>
         <span class="cc__detail">
           <template v-for="(p, i) in petitions" :key="p.key">{{ i > 0 ? ' · ' : '' }}{{ p.label }}: {{ p.status === 'complete' ? (p.value || '✓') : '—' }}</template>
         </span>

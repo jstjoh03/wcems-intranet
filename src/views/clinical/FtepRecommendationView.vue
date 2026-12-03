@@ -108,8 +108,7 @@ async function onSubmit() {
     const roleLabel =
       role.value === 'fto' ? 'Field Training Officer'
       : role.value === 'supervisor' ? 'Field Supervisor'
-      : role.value === 'asst_chief' ? 'Assistant Chief'
-      : 'Clinical Development Officer'
+      : 'Clinical Department'
     const pdf = await generateRecommendationPdf({
       traineeName: trainee.value.fullName,
       certLevel: trainee.value.record.certLevel ?? '—',
@@ -201,10 +200,9 @@ const CHOICE_LABELS: Record<RecommendationChoice, string> = {
           <label>Name <input :value="auth.appUser?.fullName ?? ''" type="text" disabled /></label>
           <label>Acting as
             <select v-model="role">
-              <option value="fto">Field Training Officer</option>
+              <option value="fto">Field Training Officer (at or above the trainee's credential)</option>
               <option value="supervisor">Field Supervisor</option>
-              <option value="cdo">Clinical Development Officer</option>
-              <option value="asst_chief">Assistant Chief</option>
+              <option value="cdo">Clinical Department</option>
             </select>
           </label>
           <label>Date <input v-model="evalDate" type="date" /></label>

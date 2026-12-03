@@ -715,7 +715,7 @@ const menuOpen = ref(false)
           />
           <!-- The release-recommendation signatures live in section A -->
           <div v-if="sec.key === 'verify' && petItems.length" class="tc__pets">
-            <span class="tc__pets-lbl">Final Release Recommendation — signed by</span>
+            <span class="tc__pets-lbl">Advancement recommendations — 2 required, different recommenders</span>
             <component
               :is="canEdit && p.status !== 'complete' ? 'button' : 'span'"
               v-for="p in petItems"
@@ -729,6 +729,7 @@ const menuOpen = ref(false)
               <span class="tc__pet-role">{{ p.label }}</span>
               <span class="tc__pet-state">{{ p.status === 'complete' ? `✓ ${p.value || 'Form on file'}` : (canEdit ? 'open the form →' : 'awaiting form') }}</span>
             </component>
+            <span class="tc__pets-sub">Submitted by any FTO at the trainee's credential or above, any field supervisor, or the clinical department. CDO and Assistant Chief sign the paper final release form.</span>
           </div>
         </template>
         <div v-if="!gatesCell.open.length && petItems.every((x) => x.status === 'complete')" class="tc__needs-row tc__needs-row--done">
@@ -952,6 +953,10 @@ const menuOpen = ref(false)
 .tc__pets-lbl {
   flex-basis: 100%; font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em;
   color: var(--color-muted);
+}
+.tc__pets-sub {
+  flex-basis: 100%; font-size: 10.5px; line-height: 1.45;
+  color: var(--color-muted-soft);
 }
 .tc__pet {
   display: inline-flex; flex-direction: column; align-items: flex-start; gap: 1px;

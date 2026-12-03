@@ -69,7 +69,7 @@ function print() {
         </div>
         <!-- Signatures belong with section A, as on the printed originals -->
         <div v-if="s.key === 'verify' && signatures.length" class="ccp__sigs">
-          <p class="ccp__sigs-title">Final Release Recommendation — signatures</p>
+          <p class="ccp__sigs-title">Advancement recommendations — two required, different recommenders (FTO at or above the trainee's credential, field supervisor, or clinical department)</p>
           <div v-for="role in signatures" :key="role" class="ccp__sig">
             <span class="ccp__sig-role">{{ role }}</span>
             <span class="ccp__line ccp__line--sig"></span>

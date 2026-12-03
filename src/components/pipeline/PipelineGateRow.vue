@@ -44,10 +44,8 @@ function icon(): string {
       return '✓'
     case 'na':
       return '–'
-    case 'untracked':
-      return '–'
     default:
-      return '' // pending: an empty circle reads as "to do"
+      return '' // pending/untracked: an empty circle reads as "to do"
   }
 }
 </script>
@@ -59,7 +57,7 @@ function icon(): string {
       type="button"
       class="gate__ic"
       :class="`gate__ic--${item.status}`"
-      :title="`Mark (now: ${item.status})`"
+      :title="`Mark (now: ${item.status === 'untracked' ? 'to do' : item.status})`"
       @click="emit('cycle')"
     >
       {{ icon() }}
@@ -88,7 +86,7 @@ function icon(): string {
       @change="commitValue"
     />
     <span v-else class="gate__value">
-      <template v-if="item.status === 'untracked'">not yet tracked</template>
+      <template v-if="item.status === 'untracked'">to do</template>
       <template v-else-if="item.status === 'na'">n/a</template>
       <template v-else-if="item.kind === 'date' && item.value">{{ fmtDate(item.value) }}</template>
       <template v-else>{{ item.value || item.completedAt || (item.status === 'complete' ? 'done' : 'pending') }}</template>
@@ -123,7 +121,10 @@ function icon(): string {
   justify-content: center;
   font-size: 12px;
   font-weight: 700;
-  border: 1.5px solid var(--color-line);
+  /* Unchecked circles must read as open boxes at a glance — the old
+     hairline var(--color-line) border all but vanished (Justin,
+     2026-12-02). */
+  border: 2px solid color-mix(in oklab, var(--color-muted) 55%, var(--color-surface));
   background: var(--color-surface);
   color: var(--color-muted);
 }
@@ -140,9 +141,11 @@ button.gate__ic:hover {
 }
 .gate__ic--pending {
   border-style: solid;
+  background: color-mix(in oklab, var(--color-muted) 8%, var(--color-surface));
 }
 .gate__ic--untracked {
   border-style: dashed;
+  border-color: color-mix(in oklab, var(--color-muted) 45%, var(--color-surface));
 }
 .gate__ic--na {
   background: var(--color-surface-soft);

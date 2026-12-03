@@ -117,21 +117,34 @@ export function useClinicalAutoWires() {
     }
   })
 
-  /* 3 — Final Release Recommendation on file → signature slot */
+  /* 3 — Advancement Recommendations on file → the two slots. Policy
+     (Justin, 2026-12-02): TWO recommendations from DIFFERENT
+     recommenders — any FTO at the trainee's credential or above, any
+     field supervisor, or the clinical department. Slots fill in
+     submission order under gate keys petition_rec_1 / petition_rec_2
+     (legacy per-role petition_* rows are ignored). */
   void recs.load()
   watchEffect(() => {
     if (!canEdit.value || !recs.loaded.value || !pipeline.ready.value) return
     for (const p of clinicalPeople.value) {
       const t = activeTransitionFor(p.record)
       if (!t || TRANSITIONS[t].petitionChain.length === 0) continue
-      for (const rec of recs.listFor(p.userId, t)) {
-        const gateKey = `petition_${rec.recommenderRole}`
+      const seen = new Set<string>()
+      const distinct: { name: string | null }[] = []
+      for (const rec of [...recs.listFor(p.userId, t)].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+        if (seen.has(rec.recommenderId)) continue
+        seen.add(rec.recommenderId)
+        distinct.push({ name: rec.recommenderName })
+        if (distinct.length === 2) break
+      }
+      distinct.forEach((rec, idx) => {
+        const gateKey = `petition_rec_${idx + 1}`
         const existing = gatesFor(p.record.id).find(
           (g) => g.transition === t && g.gateKey === gateKey,
         )
-        if (existing?.status === 'complete') continue
+        if (existing?.status === 'complete') return
         const key = `rec:${p.record.id}:${gateKey}`
-        if (gateInFlight.has(key)) continue
+        if (gateInFlight.has(key)) return
         gateInFlight.add(key)
         void (async () => {
           try {
@@ -140,15 +153,15 @@ export function useClinicalAutoWires() {
               t,
               gateKey,
               'complete',
-              rec.recommenderName ?? 'Form on file',
+              rec.name ?? 'Form on file',
             )
             await pipeline.refresh()
           } catch (e) {
-            console.error('[clinical] release-rec signature auto-check failed:', e)
+            console.error('[clinical] advancement-rec slot auto-check failed:', e)
             gateInFlight.delete(key)
           }
         })()
-      }
+      })
     }
   })
 }
