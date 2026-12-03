@@ -251,8 +251,11 @@ async function uploadOrderReceipt(o: AdminOrder, e: Event) {
   uploadingReceipt.value = o.id
   try {
     const ext = (file.name.split('.').pop() || 'pdf').toLowerCase()
-    /* Account-id prefix keeps it readable by the employee too. */
-    const path = `${o.account_id}/galls-${o.id}-${Date.now()}.${ext}`
+    /* ADMIN-ONLY prefix (Justin, 2026-12-02): bulk Galls orders can
+       cover several employees, so the confirmation never goes under
+       an account folder — the own-read storage policy only matches
+       account-id prefixes, so this stays admin-readable only. */
+    const path = `admin-galls/${o.id}-${Date.now()}.${ext}`
     const { error } = await supabase.storage.from('uniform-receipts').upload(path, file, { upsert: true })
     if (error) throw error
     const { error: e2 } = await supabase.from('uniform_orders').update({ receipt_path: path }).eq('id', o.id)
