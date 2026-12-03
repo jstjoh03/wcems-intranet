@@ -81,10 +81,19 @@ function showToast(msg: string) {
   toastTimer = setTimeout(() => { toast.value = '' }, 3200)
 }
 
+/** Both polo cuts (men's/women's) share one per-order cap, so count them as a pool. */
+function providedPoolQty(name: string): number {
+  const polo = /polo/i.test(name)
+  return cart.value.reduce((s, i) => {
+    if (!i.is_provided) return s
+    const match = polo ? /polo/i.test(i.item_name) : i.item_name === name
+    return match ? s + (i.qty || 1) : s
+  }, 0)
+}
 /** Max addable now for a provided item: its per-order cap minus what's in the cart. */
 function providedRemaining(p: PendingAdd): number {
   const max = p.maxQty ?? 99
-  return Math.max(0, max - inCartQty(p.name, p.url))
+  return Math.max(0, max - providedPoolQty(p.name))
 }
 const modalMaxQty = computed(() => (pendingAdd.value?.provided ? providedRemaining(pendingAdd.value) : 99))
 
@@ -301,7 +310,7 @@ async function sendItemRequest() {
             <img v-if="p.image_url" :src="p.image_url" alt="" class="ush__card-img" loading="lazy" />
             <span class="ush__card-tag ush__card-tag--provided">Provided</span>
             <span class="ush__card-name">{{ p.name }}</span>
-            <span class="ush__card-price">No charge · max {{ p.max_per_order }} per order</span>
+            <span class="ush__card-price">No charge</span>
             <span class="ush__card-foot">
               <span class="ush__card-add"><Plus :size="13" /> Add to request</span>
             </span>
@@ -441,7 +450,7 @@ async function sendItemRequest() {
         <img v-if="pendingAdd.image" :src="pendingAdd.image" alt="" class="ush__modal-img" />
         <h3 class="ush__modal-name">{{ pendingAdd.name }}</h3>
         <p class="ush__modal-meta">
-          <span v-if="pendingAdd.provided" class="ush__modal-price">No charge · max {{ pendingAdd.maxQty }} per order</span>
+          <span v-if="pendingAdd.provided" class="ush__modal-price">No charge</span>
           <span v-else-if="pendingAdd.price != null" class="ush__modal-price">${{ fmtMoney(pendingAdd.price) }}</span>
           <a v-if="pendingAdd.url" :href="pendingAdd.url" target="_blank" rel="noopener" class="ush__modal-view">
             View details on Galls <ExternalLink :size="11" />
