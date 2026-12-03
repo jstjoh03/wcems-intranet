@@ -3,10 +3,14 @@ import jsPDF from 'jspdf'
 /**
  * Auto-generated PDF certificate for policy acknowledgement.
  *
- * Mirrors `requiredTrainingCertificate.ts` — same navy/gold frame,
- * WCEMS patch, command-staff cursive signatures — but the body copy
- * says "has read and acknowledged the policy" rather than "completed
- * the required training module."
+ * Mirrors `requiredTrainingCertificate.ts` (the CE cert's 2026-12-01
+ * redesign, ported here 2026-12-03): deep navy gradient header band
+ * with the gold shimmer hairline, patch inside the band at the left,
+ * wordmark on the page axis, serif display faces, per-column gold
+ * rules under the cursive signatures, date flourish owning the footer
+ * with the verification id on the same baseline. The body copy says
+ * "has read and acknowledged the policy" rather than "completed the
+ * required training module."
  *
  * Returns the jsPDF instance. Caller decides whether to .save() or
  * use the data URL.
@@ -14,10 +18,8 @@ import jsPDF from 'jspdf'
 
 const NAVY: [number, number, number] = [15, 26, 51]
 const NAVY_DEEP: [number, number, number] = [9, 17, 34]
-const INK: [number, number, number] = [25, 35, 60]
 const INK_SOFT: [number, number, number] = [71, 85, 105]
 const MUTED: [number, number, number] = [120, 130, 150]
-const PALE: [number, number, number] = [185, 195, 215]
 const GOLD: [number, number, number] = [201, 167, 92]
 const GOLD_SOFT: [number, number, number] = [225, 205, 152]
 const PAPER: [number, number, number] = [253, 252, 248]
@@ -106,6 +108,9 @@ export async function generatePolicyAcknowledgementCertificate(
   doc.setDrawColor(...GOLD)
   doc.setLineWidth(0.6)
   doc.rect(24, 24, W - 48, H - 48)
+
+  /* Corner marks */
+  doc.setDrawColor(...GOLD)
   doc.setLineWidth(1.5)
   const cornerLen = 18
   doc.line(34, 38, 34 + cornerLen, 38)
@@ -117,64 +122,81 @@ export async function generatePolicyAcknowledgementCertificate(
   doc.line(W - 34, H - 38, W - 34 - cornerLen, H - 38)
   doc.line(W - 34, H - 38, W - 34, H - 38 - cornerLen)
 
-  /* Header band */
-  const headerY = 56
-  const headerH = 56
-  doc.setFillColor(...NAVY_DEEP)
-  doc.rect(60, headerY, W - 120, headerH, 'F')
-  doc.setDrawColor(...GOLD)
-  doc.setLineWidth(0.5)
-  doc.line(60, headerY, W - 60, headerY)
-  doc.line(60, headerY + headerH, W - 60, headerY + headerH)
+  /* Header band — navy gradient + gold shimmer hairline. */
+  const headerY = 52
+  const headerH = 96
+  const bandX = 60
+  const bandW = W - 120
+  const lerp = (a: readonly number[], b: readonly number[], t: number) =>
+    [0, 1, 2].map((i) => Math.round(a[i] + (b[i] - a[i]) * t)) as [number, number, number]
+  const BAND_FROM: [number, number, number] = [27, 38, 68]
+  const BAND_TO: [number, number, number] = NAVY_DEEP
+  const steps = 64
+  for (let i = 0; i < steps; i++) {
+    const t = i / (steps - 1)
+    doc.setFillColor(...lerp(BAND_FROM, BAND_TO, t))
+    doc.rect(bandX + (bandW * i) / steps, headerY, bandW / steps + 0.8, headerH, 'F')
+  }
+  const SHIMMER_EDGE: [number, number, number] = [200, 164, 77]
+  const SHIMMER_PEAK: [number, number, number] = [232, 203, 114]
+  for (let i = 0; i < steps; i++) {
+    const t = i / (steps - 1)
+    const base = lerp(BAND_FROM, BAND_TO, t)
+    const glow = Math.pow(Math.sin(Math.PI * t), 0.7)
+    const gold = lerp(SHIMMER_EDGE, SHIMMER_PEAK, Math.sin(Math.PI * t))
+    doc.setFillColor(...lerp(base, gold, glow))
+    doc.rect(bandX + (bandW * i) / steps, headerY + headerH - 1.4, bandW / steps + 0.8, 1.4, 'F')
+  }
 
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(13)
-  doc.setTextColor(...GOLD)
-  doc.text('WALLER COUNTY EMERGENCY MEDICAL SERVICES', W / 2, headerY + 22, {
-    align: 'center',
-  })
-  doc.setFont('helvetica', 'normal')
-  doc.setFontSize(9.5)
-  doc.setTextColor(225, 225, 235)
-  doc.text('Office of the Chief / Policy Administration', W / 2, headerY + 40, {
-    align: 'center',
-  })
-
-  /* Patch */
+  /* Patch inside the band at the left; wordmark on the page axis. */
+  const patchSize = 74
+  const patchX = bandX + 22
   const logoUrl =
     input.logoUrl ??
     (typeof window !== 'undefined' ? `${window.location.origin}/wcems-patch.png` : null)
   if (logoUrl) {
     const logoB64 = await loadImageAsBase64(logoUrl)
     if (logoB64) {
-      const lSize = 64
-      doc.addImage(logoB64, 'PNG', W / 2 - lSize / 2, headerY + headerH + 14, lSize, lSize)
+      doc.addImage(logoB64, 'PNG', patchX, headerY + (headerH - patchSize) / 2, patchSize, patchSize)
     }
   }
 
-  /* Title */
-  const titleY = 230
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(34)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(14.5)
+  doc.setTextColor(255, 255, 255)
+  doc.text('WALLER COUNTY EMERGENCY MEDICAL SERVICES', W / 2, headerY + 44, {
+    align: 'center',
+    charSpace: 2.2,
+  })
+  doc.setFontSize(8.5)
+  doc.setTextColor(...GOLD_SOFT)
+  doc.text('POLICY ADMINISTRATION', W / 2, headerY + 62, {
+    align: 'center',
+    charSpace: 1.8,
+  })
+
+  /* Title — serif display face */
+  const titleY = 212
+  doc.setFont('times', 'normal')
+  doc.setFontSize(38)
   doc.setTextColor(...NAVY)
   doc.text('Policy Acknowledgement', W / 2, titleY, { align: 'center' })
 
   doc.setFillColor(...GOLD)
   const dotSize = 1.8
   ;[-12, 0, 12].forEach((dx) => {
-    doc.circle(W / 2 + dx, titleY + 14, dotSize, 'F')
+    doc.circle(W / 2 + dx, titleY + 24, dotSize, 'F')
   })
 
-  /* Presented-to label */
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(10)
   doc.setTextColor(...MUTED)
-  doc.text('THIS CERTIFIES THAT', W / 2, titleY + 36, { align: 'center', charSpace: 2 })
+  doc.text('THIS CERTIFIES THAT', W / 2, titleY + 56, { align: 'center', charSpace: 2 })
 
-  /* Recipient name */
-  const nameY = titleY + 78
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(30)
+  /* Recipient name — serif */
+  const nameY = titleY + 94
+  doc.setFont('times', 'normal')
+  doc.setFontSize(33)
   doc.setTextColor(...NAVY)
   doc.text(input.employeeName, W / 2, nameY, { align: 'center' })
 
@@ -187,17 +209,17 @@ export async function generatePolicyAcknowledgementCertificate(
 
   /* Body */
   doc.setFont('helvetica', 'normal')
-  doc.setFontSize(12)
+  doc.setFontSize(11.5)
   doc.setTextColor(...INK_SOFT)
-  doc.text('has read and acknowledged the policy', W / 2, nameY + 40, { align: 'center' })
+  doc.text('has read and acknowledged the policy', W / 2, nameY + 38, { align: 'center' })
 
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(17)
-  doc.setTextColor(...INK)
-  doc.text(input.policyTitle, W / 2, nameY + 68, { align: 'center' })
+  doc.setFont('times', 'normal')
+  doc.setFontSize(19)
+  doc.setTextColor(...NAVY)
+  doc.text(input.policyTitle, W / 2, nameY + 66, { align: 'center' })
 
   doc.setFont('helvetica', 'normal')
-  doc.setFontSize(11)
+  doc.setFontSize(10.5)
   doc.setTextColor(...INK_SOFT)
   doc.text(
     'and attests they understand its contents and know where to find it on the intranet.',
@@ -206,12 +228,12 @@ export async function generatePolicyAcknowledgementCertificate(
     { align: 'center' },
   )
 
-  /* Signature block */
-  const sigBottomY = H - 90
-  const sigImgH = 48
-  const colW = 200
-  const gapW = 28
-  const totalW = colW * 3 + gapW * 2
+  /* Signature block — three compact columns */
+  const sigBottomY = H - 95
+  const sigImgH = 38
+  const colW = 158
+  const gapW = 22
+  const totalW = colW * COMMAND_STAFF_SIGS.length + gapW * (COMMAND_STAFF_SIGS.length - 1)
   const startX = W / 2 - totalW / 2
 
   COMMAND_STAFF_SIGS.forEach((s, i) => {
@@ -232,12 +254,12 @@ export async function generatePolicyAcknowledgementCertificate(
     doc.text(s.title.toUpperCase(), cx, sigBottomY + 14, { align: 'center', charSpace: 0.6 })
 
     doc.setFont('helvetica', 'bold')
-    doc.setFontSize(10)
+    doc.setFontSize(9.5)
     doc.setTextColor(...NAVY)
-    doc.text(s.name, cx, sigBottomY + 28, { align: 'center' })
+    doc.text(s.name, cx, sigBottomY + 26, { align: 'center' })
   })
 
-  /* Date footer */
+  /* Footer — date flourish center, verification id right. */
   const dateY = H - 44
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(10)
@@ -264,9 +286,9 @@ export async function generatePolicyAcknowledgementCertificate(
 
   if (input.verificationId) {
     doc.setFont('helvetica', 'normal')
-    doc.setFontSize(7)
-    doc.setTextColor(...PALE)
-    doc.text(`Verification ID: ${input.verificationId}`, W - 44, H - 30, { align: 'right' })
+    doc.setFontSize(8.5)
+    doc.setTextColor(...MUTED)
+    doc.text(`Verification ID: ${input.verificationId}`, W - 46, dateY, { align: 'right' })
   }
 
   return doc

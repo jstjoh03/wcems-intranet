@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
-import { ShieldCheck, Check, Clock, AlertTriangle, ChevronRight, FileQuestion } from 'lucide-vue-next'
+import { ShieldCheck, Check, Clock, AlertTriangle, ChevronRight, FileQuestion, Users } from 'lucide-vue-next'
 import AppCard from '@/components/primitives/AppCard.vue'
 import Eyebrow from '@/components/primitives/Eyebrow.vue'
 import { useRequiredTraining } from '@/composables/useRequiredTraining'
@@ -122,16 +122,27 @@ const done = computed(() => rows.value.filter((r) => r.status === 'complete'))
 
       <template v-else>
         <div v-if="supervisorModules.length" class="rt-sup">
-          <span class="rt-sup__label">Crew completion</span>
-          <RouterLink
-            v-for="t in supervisorModules"
-            :key="t.id"
-            :to="`/admin/required-training/${t.id}`"
-            class="rt-sup__link"
-          >
-            {{ t.title }}
-            <ChevronRight :size="12" :stroke-width="2" />
-          </RouterLink>
+          <div class="rt-sup__head">
+            <Users :size="17" :stroke-width="1.9" class="rt-sup__icon" />
+            <div>
+              <div class="rt-sup__label">Crew completion</div>
+              <div class="rt-sup__hint">
+                Supervisor view — open a module to see who has finished and who is still
+                outstanding.
+              </div>
+            </div>
+          </div>
+          <div class="rt-sup__links">
+            <RouterLink
+              v-for="t in supervisorModules"
+              :key="t.id"
+              :to="`/admin/required-training/${t.id}`"
+              class="rt-sup__link"
+            >
+              {{ t.title }}
+              <ChevronRight :size="14" :stroke-width="2.2" />
+            </RouterLink>
+          </div>
         </div>
 
         <Eyebrow class="mt-6 mb-2">
@@ -232,37 +243,60 @@ const done = computed(() => rows.value.filter((r) => r.status === 'complete'))
   font-size: 13px;
   color: var(--color-muted);
 }
-/* Supervisor strip — quiet row of roster links, not cards. */
+/* Supervisor card — prominent roster entry point for supervisors + admins
+   (this is their only path to the roster: /admin itself stays admin-only). */
 .rt-sup {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
   margin-top: 18px;
-  padding: 10px 12px;
-  border: 1px solid var(--color-line);
-  border-radius: 10px;
-  background: var(--color-surface-soft);
+  padding: 14px 16px;
+  border: 1px solid var(--color-brand-200, var(--color-line));
+  border-left: 4px solid var(--color-brand-600);
+  border-radius: 12px;
+  background: var(--color-surface);
+  box-shadow: 0 1px 3px rgb(15 26 51 / 0.06);
+}
+.rt-sup__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.rt-sup__icon {
+  margin-top: 2px;
+  flex-shrink: 0;
+  color: var(--color-brand-600);
 }
 .rt-sup__label {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+  color: var(--color-brand-700);
+}
+.rt-sup__hint {
+  margin-top: 2px;
+  font-size: 12.5px;
   color: var(--color-muted);
-  margin-right: 2px;
+}
+.rt-sup__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
 }
 .rt-sup__link {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  font-size: 12.5px;
+  gap: 6px;
+  padding: 8px 14px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--color-brand-700);
+  color: #fff;
+  background: var(--color-brand-700);
+  border-radius: 999px;
   text-decoration: none;
+  transition: background 0.15s ease;
 }
 .rt-sup__link:hover {
-  text-decoration: underline;
+  background: var(--color-brand-600);
 }
 
 .rt__gate {
