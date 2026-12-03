@@ -55,7 +55,7 @@ const ORDER_SELECT = `
   account:uniform_accounts (id, name, email, current_balance, jacket_benefit_used_at),
   uniform_order_items (
     id, order_id, item_name, item_url, size, qty, amount, final_price, tracking_number,
-    status, denial_reason, is_jacket, jacket_benefit,
+    status, denial_reason, is_jacket, is_provided, jacket_benefit,
     notified_at, notified_by, delivered_at, delivered_by, delivery_method
   )
 `
@@ -381,6 +381,28 @@ async function markOrdered(o: AdminOrder, i: UniformOrderItem) {
   }
 }
 
+/* Company-provided stock (undershirts, uniform polos): no Galls order and
+   no charge — issuing jumps the item straight to 'received' at $0 with no
+   ledger transaction, then the normal notify/deliver chain takes over. */
+async function issueFromStock(o: AdminOrder, i: UniformOrderItem) {
+  savingItem.value = i.id
+  try {
+    if (!auth.usingDevStub) {
+      const { error } = await supabase
+        .from('uniform_order_items')
+        .update({ status: 'received', final_price: 0 })
+        .eq('id', i.id)
+      if (error) throw error
+    }
+    Object.assign(i, { status: 'received', final_price: 0 })
+    await syncOrderStatus(o)
+  } catch {
+    window.alert('Failed to save — reload and retry.')
+  } finally {
+    savingItem.value = null
+  }
+}
+
 async function markReceived(o: AdminOrder, i: UniformOrderItem) {
   savingItem.value = i.id
   const edit = itemEdits[i.id]
@@ -540,7 +562,7 @@ async function addApprovedItem() {
   const name = window.prompt('Item name:', '')
   if (!name?.trim()) return
   const url = window.prompt('Galls link (optional):', '') ?? ''
-  const row = { name: name.trim(), item_url: url.trim() || null, price_note: null, notes: null, category: 'jacket', sort: 100, active: true }
+  const row = { name: name.trim(), item_url: url.trim() || null, price_note: null, notes: null, category: 'jacket', sort: 100, active: true, provided: false, max_per_order: null }
   if (auth.usingDevStub) {
     approvedAll.value = [...approvedAll.value, { id: `dev-${Date.now()}`, ...row }]
     return
@@ -713,7 +735,7 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
                 </div>
                 <div v-for="i in o.uniform_order_items" :key="i.id" class="uad__item" :class="{ 'uad__item--final': isFinal(i) }">
                   <div class="uad__item-info">
-                    <span class="uad__item-name">{{ i.item_name }}<span v-if="i.is_jacket" class="uad__jchip">jacket</span></span>
+                    <span class="uad__item-name">{{ i.item_name }}<span v-if="i.is_jacket" class="uad__jchip">jacket</span><span v-if="i.is_provided" class="uad__jchip uad__jchip--provided">provided · no charge</span></span>
                     <span class="uad__item-sub">
                       Size {{ i.size || '—' }} · Qty {{ i.qty }}
                       <a v-if="i.item_url" :href="i.item_url" target="_blank" rel="noopener" class="uad__link">Galls <ExternalLink :size="10" /></a>
@@ -724,7 +746,8 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
                     <span v-if="i.jacket_benefit" class="uad__jchip uad__jchip--on">½ company-paid</span>
                   </div>
                   <div class="uad__item-ctrl">
-                    <template v-if="!isFinal(i) && itemEdits[i.id]">
+                    <span v-if="i.is_provided" class="uad__price-final">No charge</span>
+                    <template v-else-if="!isFinal(i) && itemEdits[i.id]">
                       <div class="uad__price-wrap">
                         <span class="uad__price-prefix">$</span>
                         <input v-model="itemEdits[i.id].final_price" type="number" min="0" step="0.01" class="uad__input uad__input--price" placeholder="0.00" :disabled="i.status !== 'pending'" />
@@ -738,7 +761,8 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
                   </div>
                   <div class="uad__item-actions">
                     <span class="uad__status uad__status--sm" :class="`uad__status--${i.status}`">{{ i.status }}</span>
-                    <button v-if="i.status === 'pending'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="markOrdered(o, i)">Mark ordered</button>
+                    <button v-if="i.status === 'pending' && i.is_provided" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="issueFromStock(o, i)">Issue from stock</button>
+                    <button v-else-if="i.status === 'pending'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="markOrdered(o, i)">Mark ordered</button>
                     <button v-else-if="i.status === 'ordered'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="markReceived(o, i)">Mark received</button>
                     <button v-else-if="i.status === 'received'" type="button" class="uad__act uad__act--primary" @click="markNotified(o, i)">Notify employee</button>
                     <button v-else-if="i.status === 'notified'" type="button" class="uad__act uad__act--primary" @click="markDelivered(o, i)">Mark delivered</button>
@@ -985,6 +1009,7 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
 .uad__stamp--deny { color: #8a2b2b; }
 .uad__jchip { margin-left: 7px; font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #8a6a1d; }
 .uad__jchip--on { margin-left: 0; }
+.uad__jchip--provided { color: #1d6b3a; }
 .uad__jchip--warn { color: #8a2b2b; }
 
 .uad__item-ctrl { display: flex; flex-direction: column; gap: 6px; }

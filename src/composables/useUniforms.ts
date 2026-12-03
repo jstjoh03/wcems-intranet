@@ -38,6 +38,7 @@ export interface UniformOrderItem {
   status: string
   denial_reason: string | null
   is_jacket: boolean
+  is_provided: boolean
   jacket_benefit: boolean
   notified_at: string | null
   notified_by: string | null
@@ -80,7 +81,10 @@ export interface UniformApprovedItem {
   category: string
   sort: number
   active: boolean
-  /* Joined client-side from uniform_catalog_cache by URL. */
+  /** Company stock (undershirts, uniform polos): no charge, qty capped. */
+  provided: boolean
+  max_per_order: number | null
+  /* Direct image_url column wins; else joined from uniform_catalog_cache by URL. */
   image_url?: string | null
   price?: number | null
 }
@@ -127,10 +131,12 @@ const DEV_ACCOUNT: UniformAccount = {
   jacket_benefit_used_at: null,
 }
 const DEV_APPROVED: UniformApprovedItem[] = [
-  { id: 'aj1', name: "Galls Men's Softshell Jacket", item_url: 'https://www.galls.com/galls-mens-softshell-jacket', price_note: 'about $62', notes: null, category: 'jacket', sort: 100, active: true, image_url: 'https://placehold.co/300x220/f4f4f2/999?text=Jacket', price: 61.75 },
-  { id: 'aj2', name: "Galls Women's Softshell Jacket", item_url: 'https://www.galls.com/galls-womens-softshell-jacket', price_note: 'about $62', notes: null, category: 'jacket', sort: 100, active: true, image_url: null, price: 61.75 },
-  { id: 'aj3', name: '5.11 Tactical 1/4 Zip Job Shirt 2.0', item_url: 'https://www.galls.com/5-11-tactical-1-4-zip-job-shirt-2-0', price_note: null, notes: null, category: 'jacket', sort: 100, active: true, image_url: null, price: null },
-  { id: 'aj4', name: 'Galls Three Season Duty Jacket', item_url: 'https://www.galls.com/galls-three-season-duty-jacket', price_note: null, notes: null, category: 'jacket', sort: 100, active: true, image_url: 'https://placehold.co/300x220/f4f4f2/999?text=Duty+Jacket', price: 94.0 },
+  { id: 'aj1', name: "Galls Men's Softshell Jacket", item_url: 'https://www.galls.com/galls-mens-softshell-jacket', price_note: 'about $62', notes: null, category: 'jacket', sort: 100, active: true, provided: false, max_per_order: null, image_url: 'https://placehold.co/300x220/f4f4f2/999?text=Jacket', price: 61.75 },
+  { id: 'aj2', name: "Galls Women's Softshell Jacket", item_url: 'https://www.galls.com/galls-womens-softshell-jacket', price_note: 'about $62', notes: null, category: 'jacket', sort: 100, active: true, provided: false, max_per_order: null, image_url: null, price: 61.75 },
+  { id: 'aj3', name: '5.11 Tactical 1/4 Zip Job Shirt 2.0', item_url: 'https://www.galls.com/5-11-tactical-1-4-zip-job-shirt-2-0', price_note: null, notes: null, category: 'jacket', sort: 100, active: true, provided: false, max_per_order: null, image_url: null, price: null },
+  { id: 'aj4', name: 'Galls Three Season Duty Jacket', item_url: 'https://www.galls.com/galls-three-season-duty-jacket', price_note: null, notes: null, category: 'jacket', sort: 100, active: true, provided: false, max_per_order: null, image_url: 'https://placehold.co/300x220/f4f4f2/999?text=Duty+Jacket', price: 94.0 },
+  { id: 'pv1', name: 'WCEMS Uniform Polo', item_url: null, price_note: 'No charge — provided by WCEMS', notes: 'Embroidered uniform polo, issued from stock.', category: 'provided', sort: 10, active: true, provided: true, max_per_order: 2, image_url: 'https://placehold.co/300x220/f4f4f2/999?text=Polo', price: null },
+  { id: 'pv2', name: 'Undershirt', item_url: null, price_note: 'No charge — provided by WCEMS', notes: 'Duty undershirt, issued from stock.', category: 'provided', sort: 20, active: true, provided: true, max_per_order: 3, image_url: null, price: null },
 ]
 const DEV_CATALOG: UniformCatalogItem[] = [
   { id: 'c1', item_url: 'https://www.galls.com/propper-1-4-zip-long-sleeve-soft-shell-job-shirt', name: 'Propper 1/4 Zip Soft Shell Job Shirt', image_url: 'https://placehold.co/300x220/f4f4f2/999?text=Job+Shirt', price: 77.74, order_count: 9, active: true },
@@ -145,7 +151,7 @@ const DEV_ORDERS: UniformOrder[] = [
     created_at: '2026-10-20T16:00:00Z', status_changed_at: '2026-10-22T16:00:00Z',
     followed_up_at: null, follow_up_note: null, galls_order_no: '10482291',
     uniform_order_items: [
-      { id: 'i1', order_id: 'o1', item_name: 'Propper 1/4 Zip Soft Shell Job Shirt', item_url: 'https://www.galls.com/propper-1-4-zip-long-sleeve-soft-shell-job-shirt', size: 'L', qty: 1, amount: null, final_price: 77.74, tracking_number: '1Z999AA10123456784', status: 'ordered', denial_reason: null, is_jacket: false, jacket_benefit: false, notified_at: null, notified_by: null, delivered_at: null, delivered_by: null, delivery_method: null },
+      { id: 'i1', order_id: 'o1', item_name: 'Propper 1/4 Zip Soft Shell Job Shirt', item_url: 'https://www.galls.com/propper-1-4-zip-long-sleeve-soft-shell-job-shirt', size: 'L', qty: 1, amount: null, final_price: 77.74, tracking_number: '1Z999AA10123456784', status: 'ordered', denial_reason: null, is_jacket: false, is_provided: false, jacket_benefit: false, notified_at: null, notified_by: null, delivered_at: null, delivered_by: null, delivery_method: null },
     ],
   },
   {
@@ -155,7 +161,7 @@ const DEV_ORDERS: UniformOrder[] = [
     created_at: '2026-11-30T14:00:00Z', status_changed_at: '2026-11-30T14:00:00Z',
     followed_up_at: null, follow_up_note: null,
     uniform_order_items: [
-      { id: 'i2', order_id: 'o2', item_name: '5.11 Taclite Pro Pants (navy)', item_url: 'https://www.galls.com/511-taclite-pro-pants', size: '34x32', qty: 2, amount: null, final_price: null, tracking_number: null, status: 'pending', denial_reason: null, is_jacket: false, jacket_benefit: false, notified_at: null, notified_by: null, delivered_at: null, delivered_by: null, delivery_method: null },
+      { id: 'i2', order_id: 'o2', item_name: '5.11 Taclite Pro Pants (navy)', item_url: 'https://www.galls.com/511-taclite-pro-pants', size: '34x32', qty: 2, amount: null, final_price: null, tracking_number: null, status: 'pending', denial_reason: null, is_jacket: false, is_provided: false, jacket_benefit: false, notified_at: null, notified_by: null, delivered_at: null, delivered_by: null, delivery_method: null },
     ],
   },
   {
@@ -165,7 +171,7 @@ const DEV_ORDERS: UniformOrder[] = [
     created_at: '2026-09-02T10:00:00Z', status_changed_at: '2026-09-18T10:00:00Z',
     followed_up_at: null, follow_up_note: null,
     uniform_order_items: [
-      { id: 'i3', order_id: 'o3', item_name: 'Galls G-Tac Performance Polo', item_url: 'https://www.galls.com/galls-g-tac-polo', size: 'L', qty: 2, amount: null, final_price: 64.0, tracking_number: null, status: 'delivered', denial_reason: null, is_jacket: false, jacket_benefit: false, notified_at: '2026-09-15T10:00:00Z', notified_by: 'Laurel', delivered_at: '2026-09-18T10:00:00Z', delivered_by: 'Laurel', delivery_method: 'picked_up' },
+      { id: 'i3', order_id: 'o3', item_name: 'Galls G-Tac Performance Polo', item_url: 'https://www.galls.com/galls-g-tac-polo', size: 'L', qty: 2, amount: null, final_price: 64.0, tracking_number: null, status: 'delivered', denial_reason: null, is_jacket: false, is_provided: false, jacket_benefit: false, notified_at: '2026-09-15T10:00:00Z', notified_by: 'Laurel', delivered_at: '2026-09-18T10:00:00Z', delivered_by: 'Laurel', delivery_method: 'picked_up' },
     ],
   },
 ]
@@ -184,7 +190,7 @@ const ORDER_SELECT = `
   reimbursement_issued_at, reimbursement_issued_by, reimbursement_method, created_at,
   uniform_order_items (
     id, order_id, item_name, item_url, size, qty, amount, final_price, tracking_number,
-    status, denial_reason, is_jacket, jacket_benefit,
+    status, denial_reason, is_jacket, is_provided, jacket_benefit,
     notified_at, notified_by, delivered_at, delivered_by, delivery_method
   )
 `
@@ -193,7 +199,7 @@ async function loadShared() {
   const [{ data: items }, { data: cat }] = await Promise.all([
     supabase
       .from('uniform_approved_items')
-      .select('id, name, item_url, price_note, notes, category, sort, active')
+      .select('id, name, item_url, price_note, notes, category, sort, active, provided, max_per_order, image_url')
       .eq('active', true)
       .order('sort')
       .order('name'),
@@ -211,7 +217,7 @@ async function loadShared() {
   const byUrl = new Map(cache.map((c) => [c.item_url, c]))
   const approved = ((items ?? []) as UniformApprovedItem[]).map((a) => {
     const hit = a.item_url ? byUrl.get(a.item_url) : undefined
-    return { ...a, image_url: hit?.image_url ?? null, price: hit?.price ?? null }
+    return { ...a, image_url: a.image_url ?? hit?.image_url ?? null, price: hit?.price ?? null }
   })
   const approvedUrls = new Set(approved.map((a) => a.item_url).filter(Boolean))
   approvedItems.value = approved
@@ -279,7 +285,7 @@ export function useUniforms() {
 
   /** Submit a Galls request. Items carry name/url/size/qty/is_jacket. */
   async function submitOrder(
-    items: Array<{ item_name: string; item_url: string | null; size: string | null; qty: number; is_jacket: boolean }>,
+    items: Array<{ item_name: string; item_url: string | null; size: string | null; qty: number; is_jacket: boolean; is_provided: boolean }>,
     notes: string,
   ): Promise<string | null> {
     if (auth.usingDevStub) {
@@ -313,6 +319,7 @@ export function useUniforms() {
         size: it.size?.trim() || null,
         qty: it.qty,
         is_jacket: it.is_jacket,
+        is_provided: it.is_provided,
         status: 'pending',
       })),
     )
@@ -337,7 +344,7 @@ export function useUniforms() {
           uniform_order_items: items.map((it, i) => ({
             id: `dev-r-${i}`, order_id: 'dev', item_name: it.item_name, item_url: null, size: null, qty: 1,
             amount: it.amount, final_price: null, tracking_number: null, status: 'pending', denial_reason: null,
-            is_jacket: false, jacket_benefit: false, notified_at: null, notified_by: null,
+            is_jacket: false, is_provided: false, jacket_benefit: false, notified_at: null, notified_by: null,
             delivered_at: null, delivered_by: null, delivery_method: null,
           })),
         },

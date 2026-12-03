@@ -28,6 +28,7 @@ interface CartItem {
   size: string
   qty: number
   is_jacket: boolean
+  is_provided: boolean
 }
 let keyN = 0
 const cart = ref<CartItem[]>([])
@@ -47,6 +48,9 @@ interface PendingAdd {
   image: string | null
   price: number | null
   jacket: boolean
+  /** Company stock: no charge, qty capped at maxQty per order. */
+  provided?: boolean
+  maxQty?: number | null
 }
 const pendingAdd = ref<PendingAdd | null>(null)
 const modalSize = ref('')
@@ -77,6 +81,13 @@ function showToast(msg: string) {
   toastTimer = setTimeout(() => { toast.value = '' }, 3200)
 }
 
+/** Max addable now for a provided item: its per-order cap minus what's in the cart. */
+function providedRemaining(p: PendingAdd): number {
+  const max = p.maxQty ?? 99
+  return Math.max(0, max - inCartQty(p.name, p.url))
+}
+const modalMaxQty = computed(() => (pendingAdd.value?.provided ? providedRemaining(pendingAdd.value) : 99))
+
 function confirmAdd() {
   const p = pendingAdd.value
   if (!p) return
@@ -85,17 +96,20 @@ function confirmAdd() {
     return
   }
   const size = modalSize.value.trim()
-  const qty = Math.min(99, Math.max(1, Math.round(Number(modalQty.value))))
+  const cap = p.provided ? providedRemaining(p) : 99
+  const qty = Math.min(cap, Math.max(1, Math.round(Number(modalQty.value))))
+  if (qty < 1) { closeAdd(); return }
   /* Same item + same size merges into one line — repeated adds once
      produced three separate size-less lines (Ratsamy, first live
      order, 2026-12-02). A different size gets its own line. */
   const dup = cart.value.find((i) => i.item_name === p.name && i.item_url === p.url && i.size.trim().toLowerCase() === size.toLowerCase())
   if (dup) {
-    dup.qty = Math.min(99, (dup.qty || 1) + qty)
+    dup.qty = Math.min(p.provided ? (p.maxQty ?? 99) : 99, (dup.qty || 1) + qty)
   } else {
     cart.value.push({
       key: keyN++, item_name: p.name, item_url: p.url,
       image: p.image, price: p.price, size, qty, is_jacket: p.jacket,
+      is_provided: !!p.provided,
     })
   }
   closeAdd()
@@ -107,8 +121,21 @@ function inCartQty(name: string, url: string | null): number {
   return cart.value.reduce((s, i) => (i.item_name === name && i.item_url === url ? s + (i.qty || 1) : s), 0)
 }
 
+/* The approved list splits into the Chief's jackets and WCEMS-provided
+   stock (undershirts, uniform polos — no charge, qty capped). */
+const approvedJackets = computed(() => uni.approvedItems.value.filter((a) => !a.provided))
+const providedItems = computed(() => uni.approvedItems.value.filter((a) => a.provided))
+
 function addApproved(j: UniformApprovedItem) {
   openAdd({ name: j.name, url: j.item_url, image: j.image_url ?? null, price: j.price ?? null, jacket: j.category === 'jacket' })
+}
+function addProvided(p: UniformApprovedItem) {
+  const pending: PendingAdd = { name: p.name, url: p.item_url, image: p.image_url ?? null, price: null, jacket: false, provided: true, maxQty: p.max_per_order }
+  if (providedRemaining(pending) < 1) {
+    showToast(`Max ${p.max_per_order} per order — ${p.name} is already at the limit in your request.`)
+    return
+  }
+  openAdd(pending)
 }
 function addCatalog(c: UniformCatalogItem) {
   openAdd({ name: c.name ?? c.item_url, url: c.item_url, image: c.image_url, price: c.price, jacket: false })
@@ -170,7 +197,7 @@ async function submit() {
   submitting.value = true
   submitError.value = ''
   const err = await uni.submitOrder(
-    cart.value.map((i) => ({ item_name: i.item_name, item_url: i.item_url, size: i.size.trim(), qty: i.qty, is_jacket: i.is_jacket })),
+    cart.value.map((i) => ({ item_name: i.item_name, item_url: i.item_url, size: i.size.trim(), qty: i.qty, is_jacket: i.is_jacket, is_provided: i.is_provided })),
     notes.value,
   )
   submitting.value = false
@@ -243,9 +270,9 @@ async function sendItemRequest() {
           <h2 class="ush__section-title">Approved jackets</h2>
           <span v-if="uni.jacketBenefitAvailable.value" class="ush__benefit">First jacket: company pays half</span>
         </div>
-        <p v-if="uni.approvedItems.value.length === 0" class="ush__empty">No approved jackets are set up yet.</p>
+        <p v-if="approvedJackets.length === 0" class="ush__empty">No approved jackets are set up yet.</p>
         <div v-else class="ush__grid">
-          <button v-for="j in uni.approvedItems.value" :key="j.id" type="button" class="ush__card" @click="addApproved(j)">
+          <button v-for="j in approvedJackets" :key="j.id" type="button" class="ush__card" @click="addApproved(j)">
             <span v-if="inCartQty(j.name, j.item_url)" class="ush__card-badge">{{ inCartQty(j.name, j.item_url) }}</span>
             <img v-if="j.image_url" :src="j.image_url" alt="" class="ush__card-img" loading="lazy" />
             <span class="ush__card-tag">Approved</span>
@@ -257,6 +284,26 @@ async function sendItemRequest() {
               <a v-if="j.item_url" :href="j.item_url" target="_blank" rel="noopener" class="ush__card-view" @click.stop>
                 View on Galls <ExternalLink :size="11" />
               </a>
+            </span>
+          </button>
+        </div>
+      </section>
+
+      <!-- WCEMS-provided stock: undershirts + uniform polos, no charge -->
+      <section v-if="providedItems.length" class="ush__section">
+        <div class="ush__section-hd">
+          <h2 class="ush__section-title">Provided by WCEMS</h2>
+          <span class="ush__benefit">No charge — doesn't touch your allowance</span>
+        </div>
+        <div class="ush__grid">
+          <button v-for="p in providedItems" :key="p.id" type="button" class="ush__card" @click="addProvided(p)">
+            <span v-if="inCartQty(p.name, p.item_url)" class="ush__card-badge">{{ inCartQty(p.name, p.item_url) }}</span>
+            <img v-if="p.image_url" :src="p.image_url" alt="" class="ush__card-img" loading="lazy" />
+            <span class="ush__card-tag ush__card-tag--provided">Provided</span>
+            <span class="ush__card-name">{{ p.name }}</span>
+            <span class="ush__card-price">No charge · max {{ p.max_per_order }} per order</span>
+            <span class="ush__card-foot">
+              <span class="ush__card-add"><Plus :size="13" /> Add to request</span>
             </span>
           </button>
         </div>
@@ -332,7 +379,7 @@ async function sendItemRequest() {
           <div v-for="i in cart" :key="i.key" class="ush__cart-row">
             <img v-if="i.image" :src="i.image" alt="" class="ush__cart-img" />
             <div class="ush__cart-main">
-              <span class="ush__cart-name">{{ i.item_name }}<span v-if="i.is_jacket" class="ush__cart-jacket">jacket</span></span>
+              <span class="ush__cart-name">{{ i.item_name }}<span v-if="i.is_jacket" class="ush__cart-jacket">jacket</span><span v-if="i.is_provided" class="ush__cart-jacket ush__cart-provided">no charge</span></span>
               <a v-if="i.item_url" :href="i.item_url" target="_blank" rel="noopener" class="ush__cart-link">View on Galls</a>
             </div>
             <div class="ush__cart-fields">
@@ -394,7 +441,8 @@ async function sendItemRequest() {
         <img v-if="pendingAdd.image" :src="pendingAdd.image" alt="" class="ush__modal-img" />
         <h3 class="ush__modal-name">{{ pendingAdd.name }}</h3>
         <p class="ush__modal-meta">
-          <span v-if="pendingAdd.price != null" class="ush__modal-price">${{ fmtMoney(pendingAdd.price) }}</span>
+          <span v-if="pendingAdd.provided" class="ush__modal-price">No charge · max {{ pendingAdd.maxQty }} per order</span>
+          <span v-else-if="pendingAdd.price != null" class="ush__modal-price">${{ fmtMoney(pendingAdd.price) }}</span>
           <a v-if="pendingAdd.url" :href="pendingAdd.url" target="_blank" rel="noopener" class="ush__modal-view">
             View details on Galls <ExternalLink :size="11" />
           </a>
@@ -416,7 +464,7 @@ async function sendItemRequest() {
             <div class="ush__qty">
               <button type="button" class="ush__qty-btn" aria-label="Fewer" :disabled="modalQty <= 1" @click="modalQty = Math.max(1, modalQty - 1)"><Minus :size="13" /></button>
               <span class="ush__qty-n">{{ modalQty }}</span>
-              <button type="button" class="ush__qty-btn" aria-label="More" :disabled="modalQty >= 99" @click="modalQty = Math.min(99, modalQty + 1)"><Plus :size="13" /></button>
+              <button type="button" class="ush__qty-btn" aria-label="More" :disabled="modalQty >= modalMaxQty" @click="modalQty = Math.min(modalMaxQty, modalQty + 1)"><Plus :size="13" /></button>
             </div>
           </div>
         </div>
@@ -482,6 +530,8 @@ async function sendItemRequest() {
 }
 .ush__card-img { width: 100%; height: 110px; object-fit: contain; background: #fff; margin-bottom: 2px; }
 .ush__card-tag { font-size: 9.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #8a6a1d; }
+.ush__card-tag--provided { color: #1d6b3a; }
+.ush__cart-provided { color: #1d6b3a; }
 .ush__card-name { font-size: 13px; font-weight: 600; color: var(--color-ink); line-height: 1.3; }
 .ush__card-price { font-size: 12px; color: var(--color-ink-soft); }
 .ush__card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; margin-top: auto; padding-top: 4px; }
