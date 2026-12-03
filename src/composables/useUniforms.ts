@@ -66,6 +66,8 @@ export interface UniformOrder {
   status_changed_at?: string
   followed_up_at?: string | null
   follow_up_note?: string | null
+  /** Galls confirmation number, entered by the admin once placed. */
+  galls_order_no?: string | null
   uniform_order_items: UniformOrderItem[]
 }
 
@@ -141,7 +143,7 @@ const DEV_ORDERS: UniformOrder[] = [
     notes: null, denial_reason: null, balance_deducted: false,
     reimbursement_issued_at: null, reimbursement_issued_by: null, reimbursement_method: null,
     created_at: '2026-10-20T16:00:00Z', status_changed_at: '2026-10-22T16:00:00Z',
-    followed_up_at: null, follow_up_note: null,
+    followed_up_at: null, follow_up_note: null, galls_order_no: '10482291',
     uniform_order_items: [
       { id: 'i1', order_id: 'o1', item_name: 'Propper 1/4 Zip Soft Shell Job Shirt', item_url: 'https://www.galls.com/propper-1-4-zip-long-sleeve-soft-shell-job-shirt', size: 'L', qty: 1, amount: null, final_price: 77.74, tracking_number: '1Z999AA10123456784', status: 'ordered', denial_reason: null, is_jacket: false, jacket_benefit: false, notified_at: null, notified_by: null, delivered_at: null, delivered_by: null, delivery_method: null },
     ],

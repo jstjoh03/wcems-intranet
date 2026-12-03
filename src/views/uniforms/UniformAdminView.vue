@@ -51,7 +51,7 @@ const requests = ref<AdminRequest[]>([])
 const ORDER_SELECT = `
   id, account_id, type, status, receipt_path, notes, denial_reason, balance_deducted,
   reimbursement_issued_at, reimbursement_issued_by, reimbursement_method, created_at,
-  status_changed_at, followed_up_at, follow_up_note,
+  status_changed_at, followed_up_at, follow_up_note, galls_order_no,
   account:uniform_accounts (id, name, email, current_balance, jacket_benefit_used_at),
   uniform_order_items (
     id, order_id, item_name, item_url, size, qty, amount, final_price, tracking_number,
@@ -221,10 +221,50 @@ async function toggleOrder(o: AdminOrder) {
       }
     }
   }
-  if (o.type === 'reimbursement' && o.receipt_path && receiptUrls[o.id] === undefined && !auth.usingDevStub) {
+  if (orderNoEdits[o.id] === undefined) orderNoEdits[o.id] = o.galls_order_no ?? ''
+  /* Reimbursements carry the employee's receipt; Galls requests can
+     carry the admin-uploaded order confirmation — sign either. */
+  if (o.receipt_path && receiptUrls[o.id] === undefined && !auth.usingDevStub) {
     receiptUrls[o.id] = null
     const { data } = await supabase.storage.from('uniform-receipts').createSignedUrl(o.receipt_path, 3600)
     receiptUrls[o.id] = data?.signedUrl ?? null
+  }
+}
+
+/* ── Galls order number + order receipt (Justin, 2026-12-02) ──────── */
+const orderNoEdits = reactive<Record<string, string>>({})
+async function saveOrderNo(o: AdminOrder) {
+  const v = (orderNoEdits[o.id] ?? '').trim()
+  if (v === (o.galls_order_no ?? '')) return
+  if (!auth.usingDevStub) {
+    const { error } = await supabase.from('uniform_orders').update({ galls_order_no: v || null }).eq('id', o.id)
+    if (error) { window.alert('Couldn’t save the order number — try again.'); return }
+  }
+  o.galls_order_no = v || null
+}
+const uploadingReceipt = ref<string | null>(null)
+async function uploadOrderReceipt(o: AdminOrder, e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  if (auth.usingDevStub) { window.alert('Dev preview — uploads need the live portal.'); input.value = ''; return }
+  uploadingReceipt.value = o.id
+  try {
+    const ext = (file.name.split('.').pop() || 'pdf').toLowerCase()
+    /* Account-id prefix keeps it readable by the employee too. */
+    const path = `${o.account_id}/galls-${o.id}-${Date.now()}.${ext}`
+    const { error } = await supabase.storage.from('uniform-receipts').upload(path, file, { upsert: true })
+    if (error) throw error
+    const { error: e2 } = await supabase.from('uniform_orders').update({ receipt_path: path }).eq('id', o.id)
+    if (e2) throw e2
+    o.receipt_path = path
+    const { data } = await supabase.storage.from('uniform-receipts').createSignedUrl(path, 3600)
+    receiptUrls[o.id] = data?.signedUrl ?? null
+  } catch {
+    window.alert('Upload failed — nothing was saved; try again.')
+  } finally {
+    uploadingReceipt.value = null
+    input.value = ''
   }
 }
 
@@ -565,7 +605,7 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
               <span class="uad__type" :class="`uad__type--${o.type}`">{{ o.type === 'request' ? 'Galls' : 'Reimburse' }}</span>
               <div class="uad__order-emp">
                 <span class="uad__order-name">{{ o.account?.name ?? '—' }}</span>
-                <span class="uad__order-date">{{ fmtOrderDate(o.created_at) }} · {{ o.uniform_order_items.length }} item{{ o.uniform_order_items.length === 1 ? '' : 's' }}</span>
+                <span class="uad__order-date">{{ fmtOrderDate(o.created_at) }} · {{ o.uniform_order_items.length }} item{{ o.uniform_order_items.length === 1 ? '' : 's' }}<template v-if="o.galls_order_no"> · Galls #{{ o.galls_order_no }}</template></span>
                 <span v-if="sec.key === 'action' && nextStep(o)" class="uad__next">→ {{ nextStep(o) }}</span>
                 <span v-if="staleAge(o)" class="uad__stale-chip">{{ staleAge(o) }} days in “{{ o.status }}” — needs an update</span>
                 <span v-else-if="o.follow_up_note && sec.key !== 'archived'" class="uad__fnote">“{{ o.follow_up_note }}” · {{ fmtOrderDate(o.followed_up_at!) }}</span>
@@ -586,6 +626,24 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
 
               <!-- Galls items -->
               <template v-if="o.type === 'request'">
+                <div class="uad__gorder">
+                  <label class="uad__gorder-field">
+                    Galls order #
+                    <input
+                      v-model="orderNoEdits[o.id]"
+                      type="text"
+                      class="uad__input uad__input--track"
+                      placeholder="from the confirmation"
+                      @blur="saveOrderNo(o)"
+                      @keydown.enter="($event.target as HTMLInputElement).blur()"
+                    />
+                  </label>
+                  <label class="uad__act uad__upload" :class="{ 'uad__upload--busy': uploadingReceipt === o.id }">
+                    <input type="file" accept="image/*,.pdf" class="uad__file" :disabled="uploadingReceipt === o.id" @change="uploadOrderReceipt(o, $event)" />
+                    {{ uploadingReceipt === o.id ? 'Uploading…' : o.receipt_path ? 'Replace the receipt' : 'Upload the order receipt' }}
+                  </label>
+                  <a v-if="receiptUrls[o.id]" :href="receiptUrls[o.id]!" target="_blank" rel="noopener" class="uad__link">View the receipt <ExternalLink :size="10" /></a>
+                </div>
                 <div v-for="i in o.uniform_order_items" :key="i.id" class="uad__item" :class="{ 'uad__item--final': isFinal(i) }">
                   <div class="uad__item-info">
                     <span class="uad__item-name">{{ i.item_name }}<span v-if="i.is_jacket" class="uad__jchip">jacket</span></span>
@@ -818,6 +876,16 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
   border: 1px solid color-mix(in oklab, #8a2b2b 30%, var(--color-surface));
   padding: 8px 10px; margin: 4px 0 10px;
 }
+
+.uad__gorder {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 8px 10px; margin: 2px 0 10px;
+  background: var(--color-surface-soft); border: 1px solid var(--color-line-soft);
+}
+.uad__gorder-field { display: inline-flex; align-items: center; gap: 8px; font-size: 11.5px; font-weight: 700; color: var(--color-ink-soft); }
+.uad__upload { cursor: pointer; }
+.uad__upload--busy { opacity: 0.55; cursor: default; }
+.uad__file { display: none; }
 
 .uad__orders { display: flex; flex-direction: column; gap: 8px; }
 .uad__order { border: 1px solid var(--color-line); background: var(--color-surface); }
