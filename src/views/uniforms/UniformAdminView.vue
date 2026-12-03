@@ -167,10 +167,33 @@ function staleAge(o: AdminOrder): number | null {
   if (o.followed_up_at && daysSince(o.followed_up_at) < FOLLOWUP_SNOOZE_DAYS) return null
   return age
 }
+/* ── Order search (Justin, 2026-12-02): employee, item, Galls order
+   number, tracking number, status, notes — plus a date range. An
+   active search spans ALL years and opens the archived bucket, so an
+   old order is findable without flipping filters. */
+const orderSearch = ref('')
+const dateFrom = ref('')
+const dateTo = ref('')
+const searching = computed(() => !!orderSearch.value.trim() || !!dateFrom.value || !!dateTo.value)
+function matchesSearch(o: AdminOrder): boolean {
+  const day = o.created_at.slice(0, 10)
+  if (dateFrom.value && day < dateFrom.value) return false
+  if (dateTo.value && day > dateTo.value) return false
+  const q = orderSearch.value.trim().toLowerCase()
+  if (!q) return true
+  const hay = [
+    o.account?.name, o.account?.email, o.galls_order_no, o.notes, o.follow_up_note,
+    o.status, o.type === 'request' ? 'galls' : 'reimbursement',
+    ...o.uniform_order_items.flatMap((i) => [i.item_name, i.tracking_number, i.size, i.status]),
+  ].filter(Boolean).join(' ').toLowerCase()
+  return q.split(/\s+/).every((w) => hay.includes(w))
+}
+
 const queue = computed(() => {
   const base = orders.value
-    .filter((x) => new Date(x.created_at).getFullYear() === yearFilter.value)
+    .filter((x) => searching.value || new Date(x.created_at).getFullYear() === yearFilter.value)
     .filter((x) => typeFilter.value === 'all' || x.type === typeFilter.value)
+    .filter(matchesSearch)
   const oldestFirst = (a: AdminOrder, b: AdminOrder) => statusAnchor(a).localeCompare(statusAnchor(b))
   return {
     action: base.filter((o) => bucketOf(o) === 'action').sort(oldestFirst),
@@ -580,10 +603,26 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
             </button>
           </div>
           <div class="uad__fgroup">
-            <select v-model.number="yearFilter" class="uad__select" aria-label="Year filter">
+            <select v-model.number="yearFilter" class="uad__select" aria-label="Year filter" :disabled="searching" :title="searching ? 'A search spans every year' : ''">
               <option v-for="y in orderYears" :key="y" :value="y">{{ y }}{{ y < currentYear ? ' (archived)' : '' }}</option>
             </select>
           </div>
+          <input
+            v-model="orderSearch"
+            type="search"
+            class="uad__input uad__input--search"
+            placeholder="Search employee, item, Galls #, tracking…"
+            aria-label="Search orders"
+          />
+          <div class="uad__fgroup uad__dates">
+            <input v-model="dateFrom" type="date" class="uad__input uad__input--date" aria-label="From date" />
+            <span class="uad__dates-sep">–</span>
+            <input v-model="dateTo" type="date" class="uad__input uad__input--date" aria-label="To date" />
+          </div>
+          <span v-if="searching" class="uad__count">
+            {{ queue.action.length + queue.waiting.length + queue.archived.length }} match{{ queue.action.length + queue.waiting.length + queue.archived.length === 1 ? '' : 'es' }} · all years
+            <button type="button" class="uad__lnkbtn" @click="orderSearch = ''; dateFrom = ''; dateTo = ''">clear</button>
+          </span>
         </div>
 
         <section v-for="sec in sections" :key="sec.key" class="uad__qsec">
@@ -599,7 +638,7 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
           <h2 v-else class="uad__qhead">
             {{ sec.label }} <span class="uad__qnum" :class="{ 'uad__qnum--hot': sec.key === 'action' && sec.orders.length }">{{ sec.orders.length }}</span>
           </h2>
-          <template v-if="sec.key !== 'archived' || showArchived">
+          <template v-if="sec.key !== 'archived' || showArchived || searching">
             <p class="uad__qsub">{{ sec.sub }}</p>
             <p v-if="sec.orders.length === 0" class="uad__qempty">{{ sec.empty }}</p>
             <div v-else class="uad__orders">
@@ -931,6 +970,11 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
 .uad__input--price { width: 96px; padding-left: 20px; }
 .uad__input--track { width: 150px; }
 .uad__input--search { min-width: 200px; }
+.uad__input--date { padding: 5px 7px; font-size: 12px; }
+.uad__dates { align-items: center; gap: 6px; }
+.uad__dates-sep { color: var(--color-muted); font-size: 12px; }
+.uad__lnkbtn { font: inherit; font-size: 11.5px; color: var(--color-ink-soft); background: none; border: none; text-decoration: underline; cursor: pointer; padding: 0 0 0 6px; }
+.uad__lnkbtn:hover { color: var(--color-ink); }
 .uad__benefit { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: #8a6a1d; }
 .uad__price-final { font-size: 13px; font-weight: 700; color: var(--color-ink); }
 
