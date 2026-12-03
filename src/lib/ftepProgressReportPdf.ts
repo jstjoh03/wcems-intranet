@@ -199,7 +199,9 @@ export async function generateFtepProgressReportPdf(input: FtepProgressPdfInput)
   }
 
   function sectionHead(label: string, count: number) {
-    needRoom(44)
+    /* Reserve header + table head + at least one row, so a section
+       never opens at the bottom of a page with its data on the next. */
+    needRoom(92)
     y += 8
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(7)
@@ -330,7 +332,8 @@ export async function generateFtepProgressReportPdf(input: FtepProgressPdfInput)
   /* ADDITIONAL NOTES — same block language as the training report. */
   const comments = (input.comments ?? '').trim()
   if (comments) {
-    needRoom(46)
+    /* Header + rule + at least two lines stay together. */
+    needRoom(72)
     y += 14
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(7)
