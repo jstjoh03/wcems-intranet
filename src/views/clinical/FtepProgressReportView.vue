@@ -207,7 +207,6 @@ async function buildPdf() {
       name: r.name,
       credential: r.credential,
       toward: r.toward,
-      phase: r.phase,
       started: r.started,
       dorCount: r.dorCount,
       avgDor: r.avgDor,

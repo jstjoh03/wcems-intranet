@@ -3,10 +3,11 @@ import jsPDF from 'jspdf'
 /**
  * FTEP Progress Report — COLOR letterhead PDF (same navy + gold
  * treatment as the monthly Training & Education report) listing every
- * trainee currently in the pipeline: phase they're working, program
- * start, DOR count, average DOR score, and the estimated
- * eligible-to-test date. Rows arrive pre-edited from the builder view
- * (Justin, 2026-12-02 — fields are overridable in the UI).
+ * trainee currently in the pipeline, sectioned by the credential level
+ * they are working toward and sorted soonest-test-first within each
+ * section (Justin, 2026-12-03 — no phase column; the est. test date is
+ * highlighted). Rows arrive pre-edited from the builder view
+ * (fields are overridable in the UI).
  */
 
 function pdfSafe(s: string): string {
@@ -52,11 +53,8 @@ export interface FtepProgressRow {
   name: string
   /** Current credential — "EMT-P · cleared P1". Prints under the name. */
   credential: string
-  /** What they are working toward — "P2 — In-charge". */
+  /** What they are working toward — "P2 — In-charge". Section key. */
   toward: string
-  /** Phase currently being worked; for legacy tracks this carries the
-   *  call-eval count ("7 of 10 call evals submitted"). */
-  phase: string
   /** Program start (ISO) — null prints an em-dash. */
   started: string | null
   /** Null = DORs not tracked for this track (legacy) — prints a dash. */
@@ -167,22 +165,20 @@ export async function generateFtepProgressReportPdf(input: FtepProgressPdfInput)
   )
   y += 18
 
-  /* Column geometry. */
+  /* Column geometry — no phase column; working-toward lives in the
+     section headers, so rows carry trainee / started / DORs / est test. */
   const C_NAME = MARGIN
-  const C_TOWARD = MARGIN + 114
-  const C_PHASE = MARGIN + 204
-  const C_START = MARGIN + 322
-  const C_DORS = MARGIN + 404
-  const C_AVG = MARGIN + 442
-  const C_TEST = MARGIN + 452
+  const C_START = MARGIN + 196
+  const C_DORS = MARGIN + 296
+  const C_AVG = MARGIN + 340
+  const C_TEST = MARGIN + 368
+  const TEST_HL: [number, number, number] = [247, 238, 219]
 
   function tableHead() {
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(7)
     doc.setTextColor(...INK_SOFT)
     doc.text('TRAINEE', C_NAME, y, { charSpace: 0.6 })
-    doc.text('WORKING TOWARD', C_TOWARD, y, { charSpace: 0.6 })
-    doc.text('PHASE', C_PHASE, y, { charSpace: 0.6 })
     doc.text('STARTED', C_START, y, { charSpace: 0.6 })
     doc.text('DORS', C_DORS, y, { align: 'right', charSpace: 0.6 })
     doc.text('AVG', C_AVG, y, { align: 'right', charSpace: 0.6 })
@@ -194,66 +190,116 @@ export async function generateFtepProgressReportPdf(input: FtepProgressPdfInput)
     y += 12
   }
 
-  tableHead()
-
-  for (const row of input.rows) {
-    const nameLines = doc.splitTextToSize(pdfSafe(row.name), 104) as string[]
-    const credLines = row.credential
-      ? (doc.splitTextToSize(pdfSafe(row.credential), 104) as string[])
-      : []
-    const towardLines = doc.splitTextToSize(pdfSafe(row.toward || '—'), 82) as string[]
-    const phaseLines = doc.splitTextToSize(pdfSafe(row.phase), 110) as string[]
-    const testLines = doc.splitTextToSize(pdfSafe(row.estTest || '—'), W - MARGIN - C_TEST) as string[]
-    const noteLines = row.note
-      ? (doc.splitTextToSize(pdfSafe(row.note), W - MARGIN - C_NAME - 11) as string[])
-      : []
-    const mainLines = Math.max(
-      nameLines.length + credLines.length,
-      towardLines.length,
-      phaseLines.length,
-      testLines.length,
-      1,
-    )
-    const rowH = mainLines * 9.5 + (noteLines.length ? noteLines.length * 9.5 + 4 : 0) + 7
-    const pageBefore = page
-    needRoom(rowH + 4)
-    if (page !== pageBefore) tableHead()
-
+  function sectionHead(label: string, count: number) {
+    needRoom(44)
+    y += 8
     doc.setFont('helvetica', 'bold')
-    doc.setFontSize(8.5)
-    doc.setTextColor(...INK)
-    doc.text(nameLines, C_NAME, y)
-    if (credLines.length) {
-      doc.setFont('helvetica', 'normal')
-      doc.setFontSize(7)
-      doc.setTextColor(...INK_SOFT)
-      doc.text(credLines, C_NAME, y + nameLines.length * 9.5)
-    }
-    doc.setFont('helvetica', 'bold')
-    doc.setFontSize(8.5)
+    doc.setFontSize(9.5)
     doc.setTextColor(...NAVY)
-    doc.text(towardLines, C_TOWARD, y)
+    doc.text(pdfSafe(label.toUpperCase()), MARGIN, y, { charSpace: 0.8 })
     doc.setFont('helvetica', 'normal')
-    doc.setTextColor(...INK)
-    doc.text(phaseLines, C_PHASE, y)
-    doc.text(fmtDate(row.started), C_START, y)
-    doc.text(row.dorCount === null ? '—' : String(row.dorCount), C_DORS, y, { align: 'right' })
-    doc.setFont('helvetica', 'bold')
-    doc.text(row.avgDor === null ? '—' : row.avgDor.toFixed(2), C_AVG, y, { align: 'right' })
-    doc.setFont('helvetica', 'normal')
-    doc.text(testLines, C_TEST, y)
-    let bottom = y + mainLines * 9.5
-    if (noteLines.length) {
-      doc.setFontSize(7.5)
-      doc.setTextColor(...INK_SOFT)
-      doc.text(noteLines, C_NAME + 11, bottom + 2)
-      bottom += noteLines.length * 9.5 + 4
+    doc.setFontSize(7.5)
+    doc.setTextColor(...INK_SOFT)
+    doc.text(`${count} trainee${count === 1 ? '' : 's'}`, W - MARGIN, y, { align: 'right' })
+    doc.setDrawColor(...GOLD)
+    doc.setLineWidth(1.4)
+    doc.line(MARGIN, y + 6, MARGIN + 30, y + 6)
+    y += 18
+    tableHead()
+  }
+
+  /* Sections by credential level worked toward, in ladder order; within
+     each, soonest estimated test first (unparseable/blank dates last). */
+  const LEVEL_ORDER = [
+    'EMT clearance',
+    'AEMT upgrade',
+    'P1 — Attendant',
+    'P1 — Attendant (legacy)',
+    'P2 — In-charge',
+    'P2 — In-charge (legacy)',
+    'P3 — Supervisor ride-up',
+  ]
+  function testStamp(s: string): number {
+    const t = Date.parse(s)
+    return Number.isNaN(t) ? Number.POSITIVE_INFINITY : t
+  }
+  const groups = new Map<string, FtepProgressRow[]>()
+  for (const r of input.rows) {
+    const k = r.toward || '—'
+    const g = groups.get(k)
+    if (g) g.push(r)
+    else groups.set(k, [r])
+  }
+  const sections = [...groups.entries()].sort((a, b) => {
+    const ia = LEVEL_ORDER.indexOf(a[0])
+    const ib = LEVEL_ORDER.indexOf(b[0])
+    if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib)
+    return a[0].localeCompare(b[0])
+  })
+  for (const [, g] of sections) {
+    g.sort((a, b) => testStamp(a.estTest) - testStamp(b.estTest) || a.name.localeCompare(b.name))
+  }
+
+  for (const [label, rows] of sections) {
+    sectionHead(label, rows.length)
+    for (const row of rows) {
+      const nameLines = doc.splitTextToSize(pdfSafe(row.name), 182) as string[]
+      const credLines = row.credential
+        ? (doc.splitTextToSize(pdfSafe(row.credential), 182) as string[])
+        : []
+      const testLines = doc.splitTextToSize(pdfSafe(row.estTest || '—'), W - MARGIN - C_TEST - 8) as string[]
+      const noteLines = row.note
+        ? (doc.splitTextToSize(pdfSafe(row.note), W - MARGIN - C_NAME - 11) as string[])
+        : []
+      const mainLines = Math.max(nameLines.length + credLines.length, testLines.length, 1)
+      const rowH = mainLines * 9.5 + (noteLines.length ? noteLines.length * 9.5 + 4 : 0) + 7
+      const pageBefore = page
+      needRoom(rowH + 4)
+      if (page !== pageBefore) tableHead()
+
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(8.5)
+      doc.setTextColor(...INK)
+      doc.text(nameLines, C_NAME, y)
+      if (credLines.length) {
+        doc.setFont('helvetica', 'normal')
+        doc.setFontSize(7)
+        doc.setTextColor(...INK_SOFT)
+        doc.text(credLines, C_NAME, y + nameLines.length * 9.5)
+      }
+      doc.setFont('helvetica', 'normal')
+      doc.setFontSize(8.5)
+      doc.setTextColor(...INK)
+      doc.text(fmtDate(row.started), C_START, y)
+      doc.text(row.dorCount === null ? '—' : String(row.dorCount), C_DORS, y, { align: 'right' })
+      doc.setFont('helvetica', 'bold')
+      doc.text(row.avgDor === null ? '—' : row.avgDor.toFixed(2), C_AVG, y, { align: 'right' })
+
+      /* Est. test — soft gold highlight pill behind bold navy text. */
+      doc.setFontSize(8.5)
+      const testW = Math.max(...testLines.map((l) => doc.getTextWidth(l)), 0)
+      if (row.estTest && row.estTest !== '—') {
+        doc.setFillColor(...TEST_HL)
+        doc.roundedRect(C_TEST - 4, y - 7.5, testW + 8, testLines.length * 9.5 + 3, 2, 2, 'F')
+      }
+      doc.setTextColor(...NAVY)
+      doc.text(testLines, C_TEST, y)
+      doc.setFont('helvetica', 'normal')
+      doc.setTextColor(...INK)
+
+      let bottom = y + mainLines * 9.5
+      if (noteLines.length) {
+        doc.setFontSize(7.5)
+        doc.setTextColor(...INK_SOFT)
+        doc.text(noteLines, C_NAME + 11, bottom + 2)
+        bottom += noteLines.length * 9.5 + 4
+      }
+      y = bottom - 6
+      doc.setDrawColor(...LINE)
+      doc.setLineWidth(0.3)
+      doc.line(MARGIN, y + 9, W - MARGIN, y + 9)
+      y += 19
     }
-    y = bottom - 6
-    doc.setDrawColor(...LINE)
-    doc.setLineWidth(0.3)
-    doc.line(MARGIN, y + 9, W - MARGIN, y + 9)
-    y += 19
   }
 
   if (input.rows.length === 0) {
