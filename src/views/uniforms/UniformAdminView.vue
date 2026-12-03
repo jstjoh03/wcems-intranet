@@ -189,16 +189,35 @@ function matchesSearch(o: AdminOrder): boolean {
   return q.split(/\s+/).every((w) => hay.includes(w))
 }
 
+/* Sort applies to every bucket; oldest-in-status first is the
+   work-queue default. */
+type SortMode = 'oldest' | 'newest' | 'status' | 'employee'
+const sortMode = ref<SortMode>('oldest')
+const STATUS_RANK: Record<string, number> = {
+  pending: 0, approved: 1, received: 2, notified: 3, ordered: 4,
+  delivered: 5, issued: 6, denied: 7, cancelled: 8,
+}
+const COMPARATORS: Record<SortMode, (a: AdminOrder, b: AdminOrder) => number> = {
+  oldest: (a, b) => statusAnchor(a).localeCompare(statusAnchor(b)),
+  newest: (a, b) => statusAnchor(b).localeCompare(statusAnchor(a)),
+  status: (a, b) =>
+    (STATUS_RANK[a.status] ?? 99) - (STATUS_RANK[b.status] ?? 99) ||
+    statusAnchor(a).localeCompare(statusAnchor(b)),
+  employee: (a, b) =>
+    (a.account?.name ?? '').localeCompare(b.account?.name ?? '') ||
+    statusAnchor(a).localeCompare(statusAnchor(b)),
+}
+
 const queue = computed(() => {
   const base = orders.value
     .filter((x) => searching.value || new Date(x.created_at).getFullYear() === yearFilter.value)
     .filter((x) => typeFilter.value === 'all' || x.type === typeFilter.value)
     .filter(matchesSearch)
-  const oldestFirst = (a: AdminOrder, b: AdminOrder) => statusAnchor(a).localeCompare(statusAnchor(b))
+  const cmp = COMPARATORS[sortMode.value]
   return {
-    action: base.filter((o) => bucketOf(o) === 'action').sort(oldestFirst),
-    waiting: base.filter((o) => bucketOf(o) === 'waiting').sort(oldestFirst),
-    archived: base.filter((o) => bucketOf(o) === 'archived'),
+    action: base.filter((o) => bucketOf(o) === 'action').sort(cmp),
+    waiting: base.filter((o) => bucketOf(o) === 'waiting').sort(cmp),
+    archived: base.filter((o) => bucketOf(o) === 'archived').sort(cmp),
   }
 })
 const actionCount = computed(() => orders.value.filter((o) => bucketOf(o) === 'action').length)
@@ -211,7 +230,7 @@ interface QueueSection {
   empty: string
 }
 const sections = computed<QueueSection[]>(() => [
-  { key: 'action', label: 'Needs action', sub: 'The next move is yours — oldest first.', orders: queue.value.action, empty: 'Queue’s clear — nothing waiting on you.' },
+  { key: 'action', label: 'Needs action', sub: 'The next move is yours.', orders: queue.value.action, empty: 'Queue’s clear — nothing waiting on you.' },
   { key: 'waiting', label: 'Waiting on Galls', sub: 'Placed and on the way. Anything that sits too long gets flagged below.', orders: queue.value.waiting, empty: 'No open Galls orders.' },
   { key: 'archived', label: 'Archived', sub: 'Delivered, paid out, denied or cancelled.', orders: queue.value.archived, empty: 'Nothing archived this year.' },
 ])
@@ -606,6 +625,12 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
             <select v-model.number="yearFilter" class="uad__select" aria-label="Year filter" :disabled="searching" :title="searching ? 'A search spans every year' : ''">
               <option v-for="y in orderYears" :key="y" :value="y">{{ y }}{{ y < currentYear ? ' (archived)' : '' }}</option>
             </select>
+            <select v-model="sortMode" class="uad__select" aria-label="Sort orders">
+              <option value="oldest">Oldest first</option>
+              <option value="newest">Newest first</option>
+              <option value="status">By status</option>
+              <option value="employee">By employee</option>
+            </select>
           </div>
           <input
             v-model="orderSearch"
@@ -713,10 +738,10 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
                   </div>
                   <div class="uad__item-actions">
                     <span class="uad__status uad__status--sm" :class="`uad__status--${i.status}`">{{ i.status }}</span>
-                    <button v-if="i.status === 'pending'" type="button" class="uad__act" :disabled="savingItem === i.id" @click="markOrdered(o, i)">Ordered</button>
-                    <button v-else-if="i.status === 'ordered'" type="button" class="uad__act" :disabled="savingItem === i.id" @click="markReceived(o, i)">Received</button>
-                    <button v-else-if="i.status === 'received'" type="button" class="uad__act" @click="markNotified(o, i)">Notified</button>
-                    <button v-else-if="i.status === 'notified'" type="button" class="uad__act" @click="markDelivered(o, i)">Delivered</button>
+                    <button v-if="i.status === 'pending'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="markOrdered(o, i)">Mark ordered</button>
+                    <button v-else-if="i.status === 'ordered'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="markReceived(o, i)">Mark received</button>
+                    <button v-else-if="i.status === 'received'" type="button" class="uad__act uad__act--primary" @click="markNotified(o, i)">Notify employee</button>
+                    <button v-else-if="i.status === 'notified'" type="button" class="uad__act uad__act--primary" @click="markDelivered(o, i)">Mark delivered</button>
                     <button v-if="!isFinal(i)" type="button" class="uad__act uad__act--deny" @click="denyItem(o, i)">Deny</button>
                   </div>
                 </div>
@@ -747,12 +772,12 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
                     </p>
                     <div class="uad__reimb-actions">
                       <template v-if="o.status === 'pending'">
-                        <button type="button" class="uad__act uad__act--approve" :disabled="savingOrder === o.id" @click="approveReimb(o)">
+                        <button type="button" class="uad__act uad__act--primary uad__act--go" :disabled="savingOrder === o.id" @click="approveReimb(o)">
                           {{ savingOrder === o.id ? 'Processing…' : 'Approve & deduct balance' }}
                         </button>
                         <button type="button" class="uad__act uad__act--deny" @click="denyReimb(o)">Deny</button>
                       </template>
-                      <button v-if="o.status === 'approved'" type="button" class="uad__act" @click="markIssued(o)">Mark payment issued</button>
+                      <button v-if="o.status === 'approved'" type="button" class="uad__act uad__act--primary uad__act--go" @click="markIssued(o)">Mark payment issued</button>
                       <button type="button" class="uad__act uad__act--deny" @click="deleteOrder(o)">Delete</button>
                     </div>
                   </div>
@@ -990,6 +1015,16 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
 .uad__act--deny:hover:not(:disabled) { color: #8a2b2b; border-color: #8a2b2b; }
 .uad__act--approve { color: #1d6b3a; }
 .uad__act--approve:hover:not(:disabled) { color: #1d6b3a; border-color: #1d6b3a; }
+/* The workflow's next step reads as THE button, not one of many
+   (Justin, 2026-12-02: the action buttons got lost in the row). */
+.uad__act--primary {
+  background: #182644; border-color: #182644; color: #fff;
+  font-size: 12.5px; padding: 8px 16px; border-radius: 4px;
+  box-shadow: 0 1px 3px rgba(24, 38, 68, 0.3);
+}
+.uad__act--primary:hover:not(:disabled) { background: #24365e; border-color: #24365e; color: #fff; }
+.uad__act--go { background: #1d6b3a; border-color: #1d6b3a; }
+.uad__act--go:hover:not(:disabled) { background: #27864b; border-color: #27864b; color: #fff; }
 
 .uad__panel-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 10px; }
 .uad__panel-foot-l { display: flex; gap: 8px; }
