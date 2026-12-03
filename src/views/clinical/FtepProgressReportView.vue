@@ -8,7 +8,8 @@ import { usePipeline } from '@/composables/usePipeline'
 import { useFtep } from '@/composables/useFtep'
 import { useSchedule, todayCentralIso, type TimeSegment } from '@/composables/useSchedule'
 import { buildFtepTimeline } from '@/composables/useFtepTimeline'
-import { ftepLadderKeyFor } from '@/constants/pipelineGates'
+import { ftepLadderKeyFor, activeTransitionFor } from '@/constants/pipelineGates'
+import { useFtepRecommendations } from '@/composables/useFtepRecommendations'
 import { ratingAverage } from '@/constants/ftepForms'
 import {
   generateFtepProgressReportPdf,
@@ -39,14 +40,16 @@ interface BuiltRow {
   started: string | null
   dorCount: number | null
   avgDor: number | null
+  callEvals: string | null
+  recs: number | null
   estTestDefault: string
 }
 
 const DEV_ROWS: BuiltRow[] = [
-  { userId: 'dev-a', name: 'Colt Wright', track: 'FTEP — new program', credential: 'EMT-P', toward: 'P1 — Attendant', phase: 'Phase 2 — 7 of 12 days', started: '2026-10-12', dorCount: 14, avgDor: 5.21, estTestDefault: 'Jan 20, 2027' },
-  { userId: 'dev-b', name: 'Brianna Pace', track: 'P1 → P2', credential: 'EMT-P · cleared P1', toward: 'P2 — In-charge', phase: 'Phase 3 — final', started: '2026-08-04', dorCount: 22, avgDor: 5.84, estTestDefault: 'Dec 18, 2026' },
-  { userId: 'dev-c', name: 'Memo Sanchez', track: 'FTEP — EMT candidate (EC)', credential: 'EMT-B', toward: 'EMT clearance', phase: 'Phase 1 — 3 of 8 days', started: '2026-11-10', dorCount: 3, avgDor: 4.67, estTestDefault: 'Feb 9, 2027' },
-  { userId: 'dev-d', name: 'Darrell Odom', track: 'Legacy — P1 → P2', credential: 'LP · cleared P1', toward: 'P2 — In-charge (legacy)', phase: '7 of 10 call evals submitted', started: '2026-09-01', dorCount: null, avgDor: null, estTestDefault: '' },
+  { userId: 'dev-a', name: 'Colt Wright', track: 'FTEP — new program', credential: 'EMT-P', toward: 'P1 — Attendant', phase: 'Phase 2 — 7 of 12 days', started: '2026-10-12', dorCount: 14, avgDor: 5.21, callEvals: null, recs: 0, estTestDefault: 'Jan 20, 2027' },
+  { userId: 'dev-b', name: 'Brianna Pace', track: 'P1 → P2', credential: 'EMT-P · cleared P1', toward: 'P2 — In-charge', phase: 'Phase 3 — final', started: '2026-08-04', dorCount: 22, avgDor: 5.84, callEvals: '6/6', recs: 1, estTestDefault: 'Dec 18, 2026' },
+  { userId: 'dev-c', name: 'Memo Sanchez', track: 'FTEP — EMT candidate (EC)', credential: 'EMT-B', toward: 'EMT clearance', phase: 'Phase 1 — 3 of 8 days', started: '2026-11-10', dorCount: 3, avgDor: 4.67, callEvals: null, recs: 0, estTestDefault: 'Feb 9, 2027' },
+  { userId: 'dev-d', name: 'Darrell Odom', track: 'Legacy — P1 → P2', credential: 'LP · cleared P1', toward: 'P2 — In-charge (legacy)', phase: '7 of 10 call evals submitted', started: '2026-09-01', dorCount: null, avgDor: null, callEvals: '7/10', recs: 0, estTestDefault: '' },
 ]
 
 const built = ref<BuiltRow[]>([])
@@ -88,6 +91,8 @@ async function buildRows() {
        per-person fetch is the FtepHome outage lesson. */
     const sched = useSchedule()
     await sched.ensureLoaded()
+    const recsStore = useFtepRecommendations()
+    await recsStore.load()
     let segs: TimeSegment[] | null = null
     if (people.some((p) => ftepLadderKeyFor(p.record))) {
       const today = todayCentralIso()
@@ -154,6 +159,17 @@ async function buildRows() {
           /* one bad record never kills the report */
         }
       }
+      /* Submitted call evals (n/target) and advancement-recommendation
+         letters on file for the active transition (Justin, 2026-12-03). */
+      let callEvals: string | null = null
+      if (track.key === 'legacy') {
+        callEvals = `${ftep.icrCount(p.userId, track.legacyPhase)}/${track.icrTarget ?? 10}`
+      } else if (track.icrTarget) {
+        callEvals = `${ftep.icrCount(p.userId)}/${track.icrTarget}`
+      }
+      const activeT = activeTransitionFor(p.record)
+      const recs = activeT ? recsStore.countFor(p.userId, activeT) : null
+
       out.push({
         userId: p.userId,
         name: p.fullName,
@@ -164,6 +180,8 @@ async function buildRows() {
         started,
         dorCount: track.dorTracked ? n : null,
         avgDor: track.dorTracked ? avg : null,
+        callEvals,
+        recs,
         estTestDefault: est,
       })
     }
@@ -210,6 +228,8 @@ async function buildPdf() {
       started: r.started,
       dorCount: r.dorCount,
       avgDor: r.avgDor,
+      callEvals: r.callEvals,
+      recs: r.recs,
       estTest: editFor(r).estTest.trim() || '—',
       note: editFor(r).note.trim(),
     }))

@@ -61,6 +61,10 @@ export interface FtepProgressRow {
   dorCount: number | null
   /** Average DOR score across counting DORs (null = none scored). */
   avgDor: number | null
+  /** Submitted call evals, preformatted "7/10" (null = not tracked). */
+  callEvals: string | null
+  /** Advancement-recommendation letters on file (null = no active transition). */
+  recs: number | null
   /** Free text — prefilled from the projection, editable in the UI. */
   estTest: string
   note: string
@@ -168,10 +172,12 @@ export async function generateFtepProgressReportPdf(input: FtepProgressPdfInput)
   /* Column geometry — no phase column; working-toward lives in the
      section headers, so rows carry trainee / started / DORs / est test. */
   const C_NAME = MARGIN
-  const C_START = MARGIN + 196
-  const C_DORS = MARGIN + 296
-  const C_AVG = MARGIN + 340
-  const C_TEST = MARGIN + 368
+  const C_START = MARGIN + 162
+  const C_EVALS = MARGIN + 250
+  const C_DORS = MARGIN + 298
+  const C_AVG = MARGIN + 336
+  const C_RECS = MARGIN + 378
+  const C_TEST = MARGIN + 396
   const TEST_HL: [number, number, number] = [247, 238, 219]
 
   function tableHead() {
@@ -180,8 +186,10 @@ export async function generateFtepProgressReportPdf(input: FtepProgressPdfInput)
     doc.setTextColor(...INK_SOFT)
     doc.text('TRAINEE', C_NAME, y, { charSpace: 0.6 })
     doc.text('STARTED', C_START, y, { charSpace: 0.6 })
+    doc.text('EVALS', C_EVALS, y, { align: 'right', charSpace: 0.6 })
     doc.text('DORS', C_DORS, y, { align: 'right', charSpace: 0.6 })
     doc.text('AVG', C_AVG, y, { align: 'right', charSpace: 0.6 })
+    doc.text('RECS', C_RECS, y, { align: 'right', charSpace: 0.6 })
     doc.text('EST. TEST', C_TEST, y, { charSpace: 0.6 })
     y += 5
     doc.setDrawColor(...NAVY)
@@ -193,10 +201,16 @@ export async function generateFtepProgressReportPdf(input: FtepProgressPdfInput)
   function sectionHead(label: string, count: number) {
     needRoom(44)
     y += 8
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(7)
+    doc.setTextColor(...INK_SOFT)
+    const prefix = 'WORKING TOWARD:'
+    doc.text(prefix, MARGIN, y, { charSpace: 0.6 })
+    const prefixW = doc.getTextWidth(prefix) + prefix.length * 0.6 + 8
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(9.5)
     doc.setTextColor(...NAVY)
-    doc.text(pdfSafe(label.toUpperCase()), MARGIN, y, { charSpace: 0.8 })
+    doc.text(pdfSafe(label.toUpperCase()), MARGIN + prefixW, y, { charSpace: 0.8 })
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(7.5)
     doc.setTextColor(...INK_SOFT)
@@ -243,9 +257,9 @@ export async function generateFtepProgressReportPdf(input: FtepProgressPdfInput)
   for (const [label, rows] of sections) {
     sectionHead(label, rows.length)
     for (const row of rows) {
-      const nameLines = doc.splitTextToSize(pdfSafe(row.name), 182) as string[]
+      const nameLines = doc.splitTextToSize(pdfSafe(row.name), 150) as string[]
       const credLines = row.credential
-        ? (doc.splitTextToSize(pdfSafe(row.credential), 182) as string[])
+        ? (doc.splitTextToSize(pdfSafe(row.credential), 150) as string[])
         : []
       const testLines = doc.splitTextToSize(pdfSafe(row.estTest || '—'), W - MARGIN - C_TEST - 8) as string[]
       const noteLines = row.note
@@ -271,9 +285,12 @@ export async function generateFtepProgressReportPdf(input: FtepProgressPdfInput)
       doc.setFontSize(8.5)
       doc.setTextColor(...INK)
       doc.text(fmtDate(row.started), C_START, y)
+      doc.text(row.callEvals ?? '—', C_EVALS, y, { align: 'right' })
       doc.text(row.dorCount === null ? '—' : String(row.dorCount), C_DORS, y, { align: 'right' })
       doc.setFont('helvetica', 'bold')
       doc.text(row.avgDor === null ? '—' : row.avgDor.toFixed(2), C_AVG, y, { align: 'right' })
+      doc.setFont('helvetica', 'normal')
+      doc.text(row.recs === null ? '—' : String(row.recs), C_RECS, y, { align: 'right' })
 
       /* Est. test — soft gold highlight pill behind bold navy text. */
       doc.setFontSize(8.5)
