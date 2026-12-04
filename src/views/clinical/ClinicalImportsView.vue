@@ -196,6 +196,10 @@ function summaryLines(mode: ImportMode, apply: boolean, d: Record<string, unknow
     ['Rows without dates (not completions — skipped)', (d.missingStart as string[]) ?? []],
     ['DSHS — verify manually', (d.dshsManualVerify as string[]) ?? []],
     ['DSHS mismatches', (d.dshsMismatch as string[]) ?? []],
+    apply
+      ? ['DSHS renewals applied (HR roster List + pipeline)', (d.dshsRenewed as string[]) ?? []]
+      : ['DSHS renewals found (applied on import, List + pipeline)', (d.dshsRenewals as string[]) ?? []],
+    ['ALERRT still outstanding (company-wide, due Dec 20, annual)', (d.alerrtOutstanding as string[]) ?? []],
   ]
   for (const [label, items] of lists) {
     if (items.length) {

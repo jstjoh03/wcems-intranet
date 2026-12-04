@@ -9,10 +9,17 @@
 //     re-runs idempotent). Expirations SNAP TO END OF MONTH — the
 //     physical cards show month/year only; mid-month days in Paycom
 //     are start-date artifacts (Justin's rule, 2026-08-19).
-//     TX DSHS rows are NEVER written — the license lives on
-//     pipeline_records via roster-sync. They're compared and reported,
-//     and any specific (non-EOM) DSHS date is flagged for manual
-//     verification.
+//     TX DSHS rows: the HR roster List owns tx_license_expires_at and
+//     roster-sync re-copies it hourly, so a pipeline-only write would
+//     silently revert. When Paycom shows a LATER date (a renewal),
+//     apply=true now writes it to the WCEMS Roster List via Graph
+//     (later-date-wins, same as excel-to-list) AND to pipeline_records
+//     so the portal is right immediately (Justin, 2026-12-04). Earlier
+//     dates are never auto-regressed, a renewal more than 6 years out
+//     is flagged as a likely Paycom typo instead of applied, and any
+//     specific (non-EOM) DSHS date is still flagged for verification.
+//     ALERRT rows with no date are reported as alerrtOutstanding —
+//     company-wide assignment due 2026-12-20, annual thereafter.
 //
 //   mode=ems1 — EMS1/Lexipol courses report, xlsx OR csv (the site's
 //     native download). Columns are found BY NAME from whichever row
@@ -86,9 +93,10 @@ const CERT_MAP: Record<string, string> = {
   'emergency vehicle operations course': 'EVOC',
   'emergency vehicle operations': 'EVOC',
   'national registry certification': 'National Registry',
-  /* Annual active-attack training (requirement row added 2026-11-03).
-     Paycom lists an ALERRT slot for everyone; only rows with a date are
-     completions — the rest fall into missingStart and are skipped. */
+  /* Annual active-attack training (requirement row added 2026-11-03;
+     company-wide, first due 2026-12-20). Paycom lists an ALERRT slot for
+     everyone; rows with a date are completions, the rest are reported as
+     alerrtOutstanding — the chase list (Justin, 2026-12-04). */
   'alerrt': 'ALERRT',
   /* HEART training (Justin, 2026-11-12: new in Paycom, rows were
      skipped because this map didn't know the label). Explicit although
@@ -121,6 +129,134 @@ function endOfMonth(iso: string): string {
 
 function isEndOfMonth(iso: string): boolean {
   return iso === endOfMonth(iso)
+}
+
+/* ── DSHS renewal write-back (HR roster List + pipeline) ───────────── */
+
+const SP_HOST = 'wcvems.sharepoint.com'
+const SP_SITE_PATH = '/sites/AdminStaff'
+const LIST_NAME = 'WCEMS Roster'
+/* TX licenses run 4-year cycles; a Paycom expiration further out than
+   this is a data-entry typo (seen: 2038 on a 2026 license) — flagged,
+   never written. */
+const MAX_RENEWAL_YEARS = 6
+
+async function graphToken(): Promise<string> {
+  const body = new URLSearchParams({
+    client_id: env.get('GRAPH_CLIENT_ID')!,
+    client_secret: env.get('GRAPH_CLIENT_SECRET')!,
+    scope: 'https://graph.microsoft.com/.default',
+    grant_type: 'client_credentials',
+  })
+  const res = await fetch(`https://login.microsoftonline.com/${env.get('GRAPH_TENANT_ID')}/oauth2/v2.0/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  })
+  if (!res.ok) throw new Error(`Graph token ${res.status}: ${(await res.text()).slice(0, 200)}`)
+  return (await res.json()).access_token
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function graphCall(token: string, method: string, url: string, body?: unknown): Promise<any> {
+  const res = await fetch(url, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  if (!res.ok) throw new Error(`Graph ${res.status} on ${url.split('?')[0]}: ${(await res.text()).slice(0, 200)}`)
+  return res.status === 204 ? null : res.json()
+}
+
+/* "Last, First" (List Title convention) → "First Last". */
+function flipName(s: string): string {
+  if (!s.includes(',')) return s
+  const [last, first] = s.split(',', 2)
+  return `${first.trim()} ${last.trim()}`
+}
+
+interface DshsRenewal {
+  userId: string
+  who: string
+  from: string
+  to: string
+}
+
+/** Write renewals to the WCEMS Roster List (the field's owner — later
+ *  date wins, same convention as excel-to-list) and then to
+ *  pipeline_records so the portal is right before the next roster-sync.
+ *  Problems are appended to `problems`; returns the applied lines. */
+async function applyDshsRenewals(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  renewals: DshsRenewal[],
+  problems: string[],
+): Promise<string[]> {
+  const done: string[] = []
+  const token = await graphToken()
+  const site = await graphCall(token, 'GET', `https://graph.microsoft.com/v1.0/sites/${SP_HOST}:${SP_SITE_PATH}`)
+  const lists = await graphCall(
+    token,
+    'GET',
+    `https://graph.microsoft.com/v1.0/sites/${site.id}/lists?$filter=displayName eq '${LIST_NAME}'`,
+  )
+  if (!lists.value?.length) throw new Error(`List "${LIST_NAME}" not found on ${SP_SITE_PATH}`)
+  const listId = lists.value[0].id
+
+  /* Display → internal column names ("From Excel" lists use field_N). */
+  const colsRes = await graphCall(token, 'GET', `https://graph.microsoft.com/v1.0/sites/${site.id}/lists/${listId}/columns`)
+  const internal: Record<string, string> = {}
+  for (const c of colsRes.value ?? []) {
+    if (c.readOnly) continue
+    if (!(c.displayName in internal)) internal[c.displayName] = c.name
+  }
+  const K = (d: string) => internal[d] ?? d
+
+  const rowsByNorm = new Map<string, { id: string; exp: string | null }>()
+  let url: string | undefined = `https://graph.microsoft.com/v1.0/sites/${site.id}/lists/${listId}/items?expand=fields&$top=200`
+  while (url) {
+    const data = await graphCall(token, 'GET', url)
+    for (const it of data.value ?? []) {
+      const f = (it.fields ?? {}) as Record<string, unknown>
+      const title = f[K('Title')]
+      if (!title) continue
+      const cur = f[K('TXLicenseExp')]
+      rowsByNorm.set(normName(flipName(String(title))), {
+        id: it.id,
+        exp: cur != null && cur !== '' ? String(cur).slice(0, 10) : null,
+      })
+    }
+    url = data['@odata.nextLink']
+  }
+
+  for (const r of renewals) {
+    const row = rowsByNorm.get(normName(r.who))
+    if (!row) {
+      problems.push(`${r.who}: renewal ${r.from} → ${r.to} NOT applied — no matching row on the WCEMS Roster List; update the List by hand`)
+      continue
+    }
+    try {
+      /* Later date wins on the List too — it may already carry the renewal. */
+      if (!row.exp || r.to > row.exp) {
+        await graphCall(token, 'PATCH', `https://graph.microsoft.com/v1.0/sites/${site.id}/lists/${listId}/items/${row.id}/fields`, {
+          [K('TXLicenseExp')]: r.to,
+        })
+      }
+    } catch (e) {
+      problems.push(`${r.who}: List write failed (${(e as Error).message}) — nothing changed for them`)
+      continue
+    }
+    const { error } = await supabase
+      .from('pipeline_records')
+      .update({ tx_license_expires_at: r.to })
+      .eq('user_id', r.userId)
+    if (error) {
+      problems.push(`${r.who}: List updated but the pipeline write failed (${error.message}) — roster-sync will carry it over within the hour`)
+      continue
+    }
+    done.push(`${r.who}: TX license ${r.from} → ${r.to} (HR roster List + pipeline updated)`)
+  }
+  return done
 }
 
 Deno.serve(async (req: Request) => {
@@ -229,6 +365,9 @@ Deno.serve(async (req: Request) => {
     const missingStart: string[] = []
     const dshsManualVerify: string[] = []
     const dshsMismatch: string[] = []
+    const renewByUser = new Map<string, DshsRenewal>()
+    const alerrtOutstanding = new Set<string>()
+    const maxRenewal = `${new Date().getFullYear() + MAX_RENEWAL_YEARS}-12-31`
     const upserts: {
       requirement_id: string
       user_id: string
@@ -267,12 +406,24 @@ Deno.serve(async (req: Request) => {
         if (rec && endRaw) {
           const stored = rec.tx_license_expires_at
           if (stored && stored !== endRaw && endOfMonth(stored) !== endOfMonth(endRaw)) {
-            /* NEVER auto-written: the HR roster List owns this field and
-               roster-sync re-copies it daily — a Paycom write here would
-               silently revert on the next sync. Fix it at the source. */
-            dshsMismatch.push(
-              `${person.fullName}: pipeline has ${stored}, Paycom has ${endRaw} — if Paycom is right, update the TX license expiration in the HR roster workbook (the List owns this field; roster-sync carries it to the portal)`,
-            )
+            if (endRaw > stored && endRaw <= maxRenewal) {
+              /* A renewal. Applied at the SOURCE (the HR roster List owns
+                 this field; a pipeline-only write would revert on the next
+                 roster-sync) and then to the pipeline directly. Later date
+                 wins when Paycom lists several DSHS rows. */
+              const prev = renewByUser.get(person.id)
+              if (!prev || endRaw > prev.to) {
+                renewByUser.set(person.id, { userId: person.id, who: person.fullName, from: stored, to: endRaw })
+              }
+            } else if (endRaw > maxRenewal) {
+              dshsManualVerify.push(
+                `${person.fullName}: Paycom shows ${endRaw} vs ${stored} on file — more than ${MAX_RENEWAL_YEARS} years out, looks like a Paycom typo; fix Paycom (not auto-applied)`,
+              )
+            } else {
+              dshsMismatch.push(
+                `${person.fullName}: pipeline has ${stored}, Paycom has the OLDER ${endRaw} — never auto-regressed; if the portal is wrong, fix the HR roster List, otherwise fix Paycom`,
+              )
+            }
           }
         }
         continue
@@ -296,7 +447,11 @@ Deno.serve(async (req: Request) => {
       const expires = endRaw ? (req.cycle === 'certification' ? endOfMonth(endRaw) : endRaw) : null
       const completed = start ?? endRaw
       if (!completed) {
-        missingStart.push(`${person.fullName}: ${certRaw} (no dates at all)`)
+        /* ALERRT is assigned company-wide (due 2026-12-20, annual): a
+           dateless slot is someone who still owes it — chase list, not
+           parser noise (Justin, 2026-12-04). */
+        if (reqName === 'ALERRT') alerrtOutstanding.add(person.fullName)
+        else missingStart.push(`${person.fullName}: ${certRaw} (no dates at all)`)
         continue
       }
       if (!start) missingStart.push(`${person.fullName}: ${certRaw} (no start date; used expiration)`)
@@ -332,6 +487,33 @@ Deno.serve(async (req: Request) => {
       written = count ?? deduped.length
     }
 
+    /* A dateless ALERRT slot is only "outstanding" if no completion is
+       already on file (an older import may have recorded it). */
+    const alerrtReq = reqByName.get('ALERRT')
+    if (alerrtOutstanding.size && alerrtReq) {
+      const { data: haveRows } = await supabase
+        .from('pipeline_requirement_completions')
+        .select('user_id')
+        .eq('requirement_id', alerrtReq.id)
+      const have = new Set((haveRows ?? []).map((r: { user_id: string }) => r.user_id))
+      for (const [nm, u] of byName) {
+        void nm
+        if (have.has(u.id)) alerrtOutstanding.delete(u.fullName)
+      }
+    }
+
+    /* DSHS renewals: written only on apply (the completions upsert above
+       comes first so a Graph failure never costs the card import). */
+    const dshsRenewals = [...renewByUser.values()]
+    let dshsRenewed: string[] = []
+    if (apply && dshsRenewals.length) {
+      try {
+        dshsRenewed = await applyDshsRenewals(supabase, dshsRenewals, dshsMismatch)
+      } catch (e) {
+        dshsMismatch.push(`DSHS renewal write-back failed (${(e as Error).message}) — no renewal was applied; the cert import above still went through`)
+      }
+    }
+
     return json({
       ok: true,
       mode,
@@ -345,6 +527,9 @@ Deno.serve(async (req: Request) => {
       skippedCertTypes: [...skippedCerts].sort(),
       dshsManualVerify,
       dshsMismatch,
+      dshsRenewals: dshsRenewals.map((r) => `${r.who}: ${r.from} → ${r.to}`),
+      dshsRenewed,
+      alerrtOutstanding: [...alerrtOutstanding].sort(),
       missingStart,
     })
   }
