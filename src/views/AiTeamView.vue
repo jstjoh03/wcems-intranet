@@ -2,6 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { marked } from 'marked'
 import {
+  Crown,
   ClipboardList,
   CalendarClock,
   ShieldCheck,
@@ -43,10 +44,16 @@ interface AgentBrief {
 }
 
 const AGENT_META: Record<string, { label: string; cadence: string; blurb: string; icon: unknown }> = {
+  'chief-of-staff': {
+    label: 'Chief of Staff',
+    cadence: 'Daily, ~6:45 AM',
+    blurb: 'Your one daily email: rolls up the team and what needs you',
+    icon: Crown,
+  },
   'ftep-review': {
     label: 'FTEP Review',
     cadence: 'Daily, ~6 AM',
-    blurb: 'Reads every new DOR and ICR, flags what needs your follow-up',
+    blurb: 'Reviews every DOR and ICR, works the backlog, audits pipeline coding, marks reports reviewed',
     icon: ClipboardList,
   },
   'test-scheduler': {
@@ -74,7 +81,7 @@ const AGENT_META: Record<string, { label: string; cadence: string; blurb: string
     icon: Newspaper,
   },
 }
-const AGENT_ORDER = ['ftep-review', 'test-scheduler', 'compliance-chaser', 'automation-sentinel', 'ops-brief']
+const AGENT_ORDER = ['chief-of-staff', 'ftep-review', 'test-scheduler', 'compliance-chaser', 'automation-sentinel', 'ops-brief']
 
 const briefs = ref<AgentBrief[]>([])
 const loading = ref(true)
@@ -164,8 +171,8 @@ function dotClass(b: AgentBrief | undefined): string {
       <div>
         <h1 class="ait__title display">AI Assistant Team</h1>
         <p class="ait__sub">
-          Your five agents and everything they've filed. This page is yours alone — no one else
-          can open it or read the briefs.
+          The specialists file their briefs here; your chief of staff reads them and sends you
+          one daily email. This page is yours alone — no one else can open it or read the briefs.
         </p>
       </div>
       <button type="button" class="ait__refresh" :disabled="loading" @click="load">
