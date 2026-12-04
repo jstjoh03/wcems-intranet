@@ -278,6 +278,8 @@ async function archivePdf(m: string) {
         <RouterLink class="tr__other-link" to="/clinical/reports/ftep">FTEP progress</RouterLink>
         ·
         <RouterLink class="tr__other-link" to="/clinical/reports/compliance">Cert compliance</RouterLink>
+        ·
+        <RouterLink class="tr__other-link" to="/clinical/cert-uploads">Cert wallet uploads</RouterLink>
       </nav>
     </header>
 

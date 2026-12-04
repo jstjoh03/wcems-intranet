@@ -1,9 +1,15 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { supabase } from '@/lib/supabase'
+import { useAuthStore } from '@/stores/auth'
 import { useClinical } from '@/composables/useClinical'
 import { requirementStatus } from '@/constants/pipelineGates'
 import ClinicalNav from '@/components/clinical/ClinicalNav.vue'
+import {
+  generateCertComplianceReportPdf,
+  type CertComplianceGroup,
+} from '@/lib/certComplianceReportPdf'
 import type { PipelinePerson, PipelineRequirement } from '@/types'
 
 /**
@@ -292,6 +298,127 @@ const certBands = computed<CertBand[]>(() => {
   return bands
 })
 
+/* ── PDF export (Justin, 2026-12-04) ────────────────────────────────
+   Filter by cert type, sectioned full-time by shift with part-time &
+   volunteers at the bottom, per-section and overall % complete. Honors
+   the toolbar's search/level filters; reuses the report-builder PDF. */
+
+const auth = useAuthStore()
+const pdfOpen = ref(false)
+const pdfIssuesOnly = ref(false)
+const pdfBusy = ref(false)
+const pdfSel = ref<string[]>([])
+const certOptions = computed(() => ['TX License', ...activeReqs.value.map((r) => r.name)])
+function openPdfPanel(): void {
+  if (!pdfOpen.value && pdfSel.value.length === 0) pdfSel.value = [...certOptions.value]
+  pdfOpen.value = !pdfOpen.value
+}
+
+const employmentByUser = ref<Record<string, string>>({})
+onMounted(async () => {
+  if (auth.usingDevStub) return
+  const { data } = await supabase.from('app_users').select('id, employment_type').eq('active', true)
+  const map: Record<string, string> = {}
+  for (const u of (data ?? []) as { id: string; employment_type: string | null }[]) {
+    map[u.id] = u.employment_type ?? 'full_time'
+  }
+  employmentByUser.value = map
+})
+
+function cellLine(name: string, c: Cell): string | null {
+  if (c.state === 'na') return null
+  const status =
+    c.state === 'missing'
+      ? 'no card on file — required'
+      : c.state === 'expired'
+        ? `expired${c.text !== 'expired' ? ` ${c.text}` : ''}${c.tag ? ` (${c.tag})` : ''}`
+        : c.state === 'soon'
+          ? `expires ${c.text}${c.tag ? ` (${c.tag})` : ''}`
+          : c.state === 'window'
+            ? c.text === 'onboarding'
+              ? 'onboarding'
+              : `required this cycle${c.tag ? ` (${c.tag})` : ''}`
+            : `current — ${c.text}`
+  return `${name} — ${status}`
+}
+
+async function boardPdf(kind: 'view' | 'download'): Promise<void> {
+  if (pdfBusy.value) return
+  pdfBusy.value = true
+  try {
+    const names = certOptions.value
+    const picked = names
+      .map((n, i) => ({ n, i }))
+      .filter((x) => pdfSel.value.length === 0 || pdfSel.value.includes(x.n))
+
+    interface PRow {
+      name: string
+      level: string
+      shift: 'A' | 'B' | 'C' | null
+      fullTime: boolean
+      items: string[]
+      bad: boolean
+    }
+    const prows: PRow[] = visibleRows.value.map((r) => {
+      const items: string[] = []
+      let bad = false
+      for (const { n, i } of picked) {
+        const c = r.cells[i]
+        if (c.state === 'na') continue
+        if (c.state === 'missing' || c.state === 'expired') bad = true
+        if (pdfIssuesOnly.value && c.state !== 'missing' && c.state !== 'expired' && c.state !== 'soon') continue
+        const line = cellLine(n, c)
+        if (line) items.push(line)
+      }
+      const sh = r.person.shift
+      return {
+        name: r.person.fullName,
+        level: r.person.record.certLevel ?? '',
+        shift: (sh === 'A' || sh === 'B' || sh === 'C' ? sh : null) as PRow['shift'],
+        fullTime: (employmentByUser.value[r.person.userId] ?? 'full_time') === 'full_time',
+        items,
+        bad,
+      }
+    })
+
+    const shown = pdfIssuesOnly.value ? prows.filter((p) => p.items.length > 0) : prows
+    const section = (title: string, list: PRow[]): CertComplianceGroup | null => {
+      if (!list.length) return null
+      const compliant = list.filter((p) => !p.bad).length
+      return {
+        title,
+        pct: Math.round((compliant / list.length) * 100),
+        rows: [...list]
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map((p) => ({ name: p.name, level: p.level, items: p.items, note: '' })),
+      }
+    }
+    const ft = shown.filter((p) => p.fullTime)
+    const groups = [
+      section('Shift A — full-time', ft.filter((p) => p.shift === 'A')),
+      section('Shift B — full-time', ft.filter((p) => p.shift === 'B')),
+      section('Shift C — full-time', ft.filter((p) => p.shift === 'C')),
+      section('Full-time — no shift assigned', ft.filter((p) => !p.shift)),
+      section('Part-time & volunteers', shown.filter((p) => !p.fullTime)),
+    ].filter((g): g is CertComplianceGroup => g !== null)
+
+    const pdf = await generateCertComplianceReportPdf({
+      issuesOnly: pdfIssuesOnly.value,
+      mode: 'person',
+      totals: { people: prows.length, compliant: prows.filter((p) => !p.bad).length },
+      groups,
+      comments:
+        pdfSel.value.length && pdfSel.value.length < names.length
+          ? `Certifications on this report: ${picked.map((x) => x.n).join(', ')}.`
+          : '',
+    })
+    if (kind === 'view') window.open(pdf.output('bloburl'), '_blank', 'noopener')
+    else pdf.save(`WCEMS_Compliance_Board_${new Date().toISOString().slice(0, 10)}.pdf`)
+  } finally {
+    pdfBusy.value = false
+  }
+}
+
 /* ── CSV export (mirrors the current filters) ───────────────────────── */
 
 function exportCsv(): void {
@@ -351,7 +478,26 @@ function openFile(p: PipelinePerson): void {
       </span>
       <span class="cb__gap"></span>
       <button type="button" class="cb__lnk cb__lnk--mut" @click="exportCsv">Export CSV</button>
+      <button type="button" class="cb__lnk cb__lnk--mut" :class="{ 'cb__lnk--on': pdfOpen }" @click="openPdfPanel">Export PDF</button>
+      <RouterLink class="cb__lnk cb__lnk--mut" to="/clinical/cert-uploads">Cert wallet uploads</RouterLink>
     </div>
+
+    <!-- ── PDF export options ── -->
+    <section v-if="pdfOpen" class="cb__pdf">
+      <div class="cb__pdf-row">
+        <span class="cb__pdf-label">Certifications</span>
+        <label v-for="n in certOptions" :key="n" class="cb__pdf-check">
+          <input v-model="pdfSel" type="checkbox" :value="n" /> {{ n }}
+        </label>
+      </div>
+      <div class="cb__pdf-row">
+        <label class="cb__pdf-check"><input v-model="pdfIssuesOnly" type="checkbox" /> Issues only (missing, expired, expiring)</label>
+        <span class="cb__pdf-hint">Sections: full-time by shift, part-time &amp; volunteers at the bottom, % complete per section. Honors the search and level filters above.</span>
+        <span class="cb__gap"></span>
+        <button type="button" class="cb__lnk" :disabled="pdfBusy || pdfSel.length === 0" @click="boardPdf('view')">View</button>
+        <button type="button" class="cb__lnk" :disabled="pdfBusy || pdfSel.length === 0" @click="boardPdf('download')">Download PDF</button>
+      </div>
+    </section>
 
     <!-- ── focused item list (from a Today card) ── -->
     <section v-if="focus && mode === 'person'" class="cb__panel">
@@ -551,6 +697,51 @@ function openFile(p: PipelinePerson): void {
 }
 .cb__lnk--mut {
   color: var(--color-muted);
+}
+.cb__lnk--on {
+  color: var(--color-ink);
+}
+.cb__lnk:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.cb__pdf {
+  border: 1px solid var(--color-line);
+  border-radius: 2px;
+  background: var(--color-surface);
+  padding: 10px 14px;
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cb__pdf-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.cb__pdf-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+.cb__pdf-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-ink-soft);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cb__pdf-hint {
+  font-size: 11.5px;
+  color: var(--color-muted);
+  max-width: 460px;
 }
 .cb__empty {
   font-size: 13px;

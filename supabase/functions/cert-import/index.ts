@@ -329,12 +329,17 @@ Deno.serve(async (req: Request) => {
   /* People lookup: legal-normalized full name → app_user id. */
   const { data: users, error: uErr } = await supabase
     .from('app_users')
-    .select('id, full_name, active')
+    .select('id, full_name, active, employment_type')
     .eq('account_type', 'person')
   if (uErr) return json({ ok: false, error: uErr.message }, 500)
-  const byName = new Map<string, { id: string; fullName: string; active: boolean }>()
+  const byName = new Map<string, { id: string; fullName: string; active: boolean; employmentType: string }>()
   for (const u of users ?? []) {
-    byName.set(normName(u.full_name), { id: u.id, fullName: u.full_name, active: u.active })
+    byName.set(normName(u.full_name), {
+      id: u.id,
+      fullName: u.full_name,
+      active: u.active,
+      employmentType: u.employment_type ?? 'full_time',
+    })
   }
 
   const { data: recs, error: rErr } = await supabase
@@ -367,6 +372,12 @@ Deno.serve(async (req: Request) => {
     const dshsMismatch: string[] = []
     const renewByUser = new Map<string, DshsRenewal>()
     const alerrtOutstanding = new Set<string>()
+    /* Who has at least one DATED cert row in Paycom. Dateless slots
+       (e.g. an assigned-but-unfinished ALERRT) don't count — the point
+       is to flag staff whose cards were never entered (Justin,
+       2026-12-04). Volunteers are exempt: they track certs in the
+       portal wallet, not Paycom. */
+    const hasPaycomCerts = new Set<string>()
     const maxRenewal = `${new Date().getFullYear() + MAX_RENEWAL_YEARS}-12-31`
     const upserts: {
       requirement_id: string
@@ -397,6 +408,7 @@ Deno.serve(async (req: Request) => {
       }
       const start = toDate(row['Start_Date'])
       const endRaw = toDate(row['End_Date'])
+      if (start || endRaw) hasPaycomCerts.add(person.id)
 
       if (DSHS_NAMES.has(certKey)) {
         if (endRaw && !isEndOfMonth(endRaw)) {
@@ -502,6 +514,19 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    /* Active paid staff on the clinical roster with not one dated cert
+       row in this export — their cards were never entered in Paycom. */
+    const noPaycomCerts = [...byName.values()]
+      .filter(
+        (u) =>
+          u.active &&
+          u.employmentType !== 'volunteer' &&
+          recByUser.has(u.id) &&
+          !hasPaycomCerts.has(u.id),
+      )
+      .map((u) => u.fullName)
+      .sort()
+
     /* DSHS renewals: written only on apply (the completions upsert above
        comes first so a Graph failure never costs the card import). */
     const dshsRenewals = [...renewByUser.values()]
@@ -530,6 +555,7 @@ Deno.serve(async (req: Request) => {
       dshsRenewals: dshsRenewals.map((r) => `${r.who}: ${r.from} → ${r.to}`),
       dshsRenewed,
       alerrtOutstanding: [...alerrtOutstanding].sort(),
+      noPaycomCerts,
       missingStart,
     })
   }

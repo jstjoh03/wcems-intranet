@@ -200,6 +200,7 @@ function summaryLines(mode: ImportMode, apply: boolean, d: Record<string, unknow
       ? ['DSHS renewals applied (HR roster List + pipeline)', (d.dshsRenewed as string[]) ?? []]
       : ['DSHS renewals found (applied on import, List + pipeline)', (d.dshsRenewals as string[]) ?? []],
     ['ALERRT still outstanding (company-wide, due Dec 20, annual)', (d.alerrtOutstanding as string[]) ?? []],
+    ['No certs entered in Paycom (active paid staff)', (d.noPaycomCerts as string[]) ?? []],
   ]
   for (const [label, items] of lists) {
     if (items.length) {

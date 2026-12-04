@@ -330,6 +330,13 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/clinical/CertComplianceReportView.vue'),
   },
   {
+    /* Admin view of the cert wallet (/my-certs) uploads — volunteers
+       track their cards there instead of Paycom (board viewers). */
+    path: '/clinical/cert-uploads',
+    name: 'clinical-cert-uploads',
+    component: () => import('@/views/clinical/CertUploadsView.vue'),
+  },
+  {
     path: '/clinical/ftep',
     name: 'clinical-ftep',
     component: () => import('@/views/clinical/FtepHomeView.vue'),
