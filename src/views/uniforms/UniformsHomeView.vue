@@ -43,11 +43,18 @@ const STATUS_LABELS: Record<string, string> = {
       <img src="/wcems-patch.png" alt="" class="unh__patch" />
     </header>
 
-    <div v-if="uni.ready.value && !uni.account.value" class="unh__noacct">
+    <!-- An unlinked ADMIN still needs the admin tile below (Tori Bell,
+         2026-12-04: hid the whole page and locked her out of the panel). -->
+    <div v-if="uni.ready.value && !uni.account.value && !isUniformAdmin" class="unh__noacct">
       Your login isn't linked to a uniform account yet — check with admin to get your allowance set up.
     </div>
 
     <template v-else>
+      <div v-if="uni.ready.value && !uni.account.value" class="unh__noacct">
+        Your login isn't linked to a uniform account yet, so you have no allowance of your own — the
+        admin panel below still works.
+      </div>
+
       <!-- Balance -->
       <section v-if="uni.account.value" class="unh__balance">
         <div class="unh__balance-main">

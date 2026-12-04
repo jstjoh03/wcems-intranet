@@ -760,8 +760,9 @@ router.beforeEach(async (to) => {
     return { name: 'not-found' }
   }
 
-  /* Personal page: only its owner, by app_users id (demo included out). */
-  if (to.meta.aiTeamOwner && auth.appUser?.id !== AI_TEAM_OWNER_ID) {
+  /* Personal page: only its owner, by app_users id (demo included out).
+     Dev stub passes, like every view gate, so the page is previewable. */
+  if (to.meta.aiTeamOwner && auth.appUser?.id !== AI_TEAM_OWNER_ID && !auth.usingDevStub) {
     return { name: 'not-found' }
   }
 
