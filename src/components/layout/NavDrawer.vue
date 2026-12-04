@@ -28,8 +28,10 @@ import {
   Boxes,
   Radio,
   Shirt,
+  Bot,
 } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
+import { AI_TEAM_OWNER_ID } from '@/router'
 import { useQuickLinks } from '@/composables/useQuickLinks'
 import { useClinicalAccess } from '@/composables/useClinicalAccess'
 import { useTrainingInstructor } from '@/training/composables/useTrainingInstructor'
@@ -162,7 +164,13 @@ const pageGroups = computed<NavGroup[]>(() => [
    (redesign step 2 — seventeen flat "Manage…" links read as chaos).
    The console's registry (adminRegistry.ts) is the full index, the
    Protocol Review Wizard external link included. */
-const adminPages: NavItem[] = [{ label: 'Admin Console', to: '/admin', icon: Settings }]
+const adminPages = computed<NavItem[]>(() => [
+  { label: 'Admin Console', to: '/admin', icon: Settings },
+  /* Personal briefing room — owner only, matches the route gate. */
+  ...(auth.appUser?.id === AI_TEAM_OWNER_ID
+    ? [{ label: 'AI Assistant Team', to: '/ai-team', icon: Bot }]
+    : []),
+])
 
 function jumpTo(item: NavItem) {
   if (item.url) {

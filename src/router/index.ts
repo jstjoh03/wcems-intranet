@@ -1,6 +1,11 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 
+/* The AI assistant team briefing room is personal to its owner —
+   stricter than adminOnly (the demo account must not see it either).
+   agent_briefs RLS enforces the same id server-side. */
+export const AI_TEAM_OWNER_ID = '12ccb424-26cf-49ab-b662-f00f829778e7'
+
 const routes: RouteRecordRaw[] = [
   {
     path: '/signin',
@@ -207,6 +212,12 @@ const routes: RouteRecordRaw[] = [
     name: 'command-archive',
     component: () => import('@/views/command/CommandArchiveView.vue'),
     meta: { supervisorOnly: true },
+  },
+  {
+    path: '/ai-team',
+    name: 'ai-team',
+    component: () => import('@/views/AiTeamView.vue'),
+    meta: { adminOnly: true, aiTeamOwner: true },
   },
   {
     path: '/policies',
@@ -739,6 +750,11 @@ router.beforeEach(async (to) => {
 
   /* supervisorOnly = supervisors AND admins (isSupervisor includes both). */
   if (to.meta.supervisorOnly && !auth.isSupervisor) {
+    return { name: 'not-found' }
+  }
+
+  /* Personal page: only its owner, by app_users id (demo included out). */
+  if (to.meta.aiTeamOwner && auth.appUser?.id !== AI_TEAM_OWNER_ID) {
     return { name: 'not-found' }
   }
 
