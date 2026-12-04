@@ -38,12 +38,20 @@ interface Cell {
   text: string
   tag: string | null
   days: number | null
+  /** Nothing on file — the date shown is a rollout DEADLINE, not an
+   *  expiration (ALERRT due 2026-12-20: "not completed" must read
+   *  differently from a card that expires — Justin, 2026-12-04). */
+  noCard?: boolean
 }
 
 const activeReqs = computed(() => requirements.value.filter((r) => r.active))
 
 function fmtMonth(iso: string): string {
   return new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+}
+
+function fmtDay(iso: string): string {
+  return new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
 function licenseCell(p: PipelinePerson): Cell {
@@ -74,11 +82,22 @@ function reqCell(p: PipelinePerson, req: PipelineRequirement): Cell {
     const d = dayOf(st.dueAt)
     return { state: 'expired', text: st.dueAt ? fmtMonth(st.dueAt) : 'expired', tag: d !== null ? `expired ${-d}d` : 'expired', days: d }
   }
+  /* Rollout deadline with nothing on file (ALERRT, HEART): the date is
+     when it's OWED, not when a card runs out — "not completed" so the
+     outstanding list reads apart from the renewals. Per-cycle items
+     keep their "this cycle" jurisprudence wording. */
+  const rollout = !st.latest && req.cycle !== 'per_cert_cycle'
   if (st.state === 'expiring') {
     const d = dayOf(st.dueAt)
+    if (rollout) {
+      return { state: 'soon', text: 'not completed', tag: st.dueAt ? `due ${fmtDay(st.dueAt)}` : 'due soon', days: d, noCard: true }
+    }
     return { state: 'soon', text: st.dueAt ? fmtMonth(st.dueAt) : 'soon', tag: d !== null ? `in ${d}d` : 'soon', days: d }
   }
   if (st.state === 'required') {
+    if (rollout) {
+      return { state: 'window', text: 'not completed', tag: st.dueAt ? `due by ${fmtMonth(st.dueAt)}` : null, days: dayOf(st.dueAt), noCard: true }
+    }
     return { state: 'window', text: 'this cycle', tag: st.dueAt ? `by ${fmtMonth(st.dueAt)}` : null, days: dayOf(st.dueAt) }
   }
   const when = st.dueAt ?? st.latest?.expiresAt ?? st.latest?.completedAt ?? null
@@ -202,6 +221,7 @@ interface FocusItem {
   state: 'missing' | 'expired' | 'soon'
   tag: string
   days: number
+  noCard?: boolean
 }
 
 const focusItems = computed<FocusItem[]>(() => {
@@ -221,7 +241,9 @@ const focusItems = computed<FocusItem[]>(() => {
             ? 'no card on file — required'
             : c.state === 'expired'
               ? `expired ${c.text !== 'expired' ? c.text : ''}`.trim()
-              : `expires ${c.text}`,
+              : c.noCard
+                ? `not completed${c.tag ? ` — ${c.tag}` : ''}`
+                : `expires ${c.text}`,
         state: c.state as FocusItem['state'],
         tag: c.tag ?? '',
         days: c.days ?? -9999,
@@ -241,6 +263,10 @@ interface CertBand {
   name: string
   rows: FocusItem[]
   current: number
+  /** expired or missing / expiring with a card / rollout not-completed. */
+  bad: number
+  expiring: number
+  notDone: number
   nextOk: string | null
   clusterMonth: string | null
   clusterCount: number
@@ -256,7 +282,9 @@ const certBands = computed<CertBand[]>(() => {
     let nextOk: string | null = null
     for (const r of rows.value) {
       const c = r.cells[idx]
-      if (c.state === 'na' || c.state === 'window') continue
+      /* A not-completed rollout item (window state, deadline >60d out,
+         e.g. HEART) still belongs on the chase list here. */
+      if (c.state === 'na' || (c.state === 'window' && !c.noCard)) continue
       if (c.state === 'ok') {
         current++
         if (c.days !== null && c.days >= 0 && c.days < nextOkDays) {
@@ -273,15 +301,21 @@ const certBands = computed<CertBand[]>(() => {
             ? 'no card on file'
             : c.state === 'expired'
               ? `expired ${c.text !== 'expired' ? c.text : ''}`.trim()
-              : `expires ${c.text}`,
-        state: c.state as FocusItem['state'],
+              : c.noCard
+                ? 'not completed'
+                : `expires ${c.text}`,
+        state: (c.state === 'window' ? 'soon' : c.state) as FocusItem['state'],
         tag: c.tag ?? '',
         days: c.days ?? -9999,
+        noCard: c.noCard,
       })
     }
     if (problem.length === 0) return
     const byMonth = new Map<string, number>()
     for (const p of problem) {
+      /* Clusters are renewal MONTHS — not-completed rollouts and
+         missing cards have no month to cluster on. */
+      if (p.noCard || p.state === 'missing') continue
       const m = p.what.replace(/^(expired|expires)\s*/, '')
       if (m) byMonth.set(m, (byMonth.get(m) ?? 0) + 1)
     }
@@ -290,6 +324,9 @@ const certBands = computed<CertBand[]>(() => {
       name,
       rows: problem.sort((a, b) => a.days - b.days),
       current,
+      bad: problem.filter((p) => p.state === 'missing' || p.state === 'expired').length,
+      expiring: problem.filter((p) => p.state === 'soon' && !p.noCard).length,
+      notDone: problem.filter((p) => p.noCard).length,
       nextOk,
       clusterMonth: cluster?.[0] ?? null,
       clusterCount: cluster?.[1] ?? 0,
@@ -332,13 +369,15 @@ function cellLine(name: string, c: Cell): string | null {
       ? 'no card on file — required'
       : c.state === 'expired'
         ? `expired${c.text !== 'expired' ? ` ${c.text}` : ''}${c.tag ? ` (${c.tag})` : ''}`
-        : c.state === 'soon'
-          ? `expires ${c.text}${c.tag ? ` (${c.tag})` : ''}`
-          : c.state === 'window'
-            ? c.text === 'onboarding'
-              ? 'onboarding'
-              : `required this cycle${c.tag ? ` (${c.tag})` : ''}`
-            : `current — ${c.text}`
+        : c.noCard
+          ? `not completed${c.tag ? ` (${c.tag})` : ''}`
+          : c.state === 'soon'
+            ? `expires ${c.text}${c.tag ? ` (${c.tag})` : ''}`
+            : c.state === 'window'
+              ? c.text === 'onboarding'
+                ? 'onboarding'
+                : `required this cycle${c.tag ? ` (${c.tag})` : ''}`
+              : `current — ${c.text}`
   return `${name} — ${status}`
 }
 
@@ -605,9 +644,11 @@ function openFile(p: PipelinePerson): void {
         <div class="cb__cert-hd">
           <span class="cb__cert-name display">{{ band.name }}</span>
           <span class="cb__cert-stats">
-            {{ band.rows.filter((r) => r.state !== 'soon').length
-              ? band.rows.filter((r) => r.state !== 'soon').length + ' expired/missing · '
-              : '' }}{{ band.rows.filter((r) => r.state === 'soon').length }} due ≤90d
+            {{ [
+              band.bad ? `${band.bad} expired/missing` : '',
+              band.notDone ? `${band.notDone} not completed` : '',
+              band.expiring ? `${band.expiring} due ≤90d` : '',
+            ].filter(Boolean).join(' · ') }}
           </span>
           <span class="cb__cert-win">
             <template v-if="band.clusterMonth">Course window: {{ band.clusterMonth }} — {{ band.clusterCount }} renew together · </template>

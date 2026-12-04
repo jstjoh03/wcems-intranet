@@ -271,7 +271,7 @@ function seedDevFixture() {
     req('dev-req-1', 'BLS Provider', 'certification', 10, ['EMT-B', 'ADV EMT', 'EMT-P', 'LP'], 'AHA card — expirations tracked in Paycom'),
     req('dev-req-2', 'ACLS Provider', 'certification', 20, ['EMT-P', 'LP']),
     req('dev-req-3', 'Annual Protocol Test', 'annual', 50, []),
-    req('dev-req-4', 'ALERRT', 'annual', 55, ['EMT-B', 'ADV EMT', 'EMT-P', 'LP']),
+    req('dev-req-4', 'ALERRT', 'annual', 55, ['EMT-B', 'ADV EMT', 'EMT-P', 'LP'], 'Company-wide rollout', '2026-12-20'),
     req('dev-req-5', 'HEART Training', 'annual', 100, ['EMT-B', 'ADV EMT', 'EMT-P', 'LP'], 'Required annually by agency policy', '2027-01-31'),
   ]
   allPeople.value = people.value
