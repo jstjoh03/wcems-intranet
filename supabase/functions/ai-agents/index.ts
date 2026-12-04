@@ -15,7 +15,11 @@
 // The agents:
 //   chief-of-staff     daily  — runs after the specialists, reads their
 //                               filings for the day, sends Justin his
-//                               ONE daily email (summary + what needs him)
+//                               ONE daily email (summary + what needs him);
+//                               any DOR/ICR from the day's review cycle
+//                               with a category rated 2 or below rides
+//                               along as a PDF attachment (Justin,
+//                               2026-12-04)
 //   ftep-review        daily  — reads every new DOR/ICR plus a batch of
 //                               the oldest unreviewed backlog, flags low
 //                               scores / NRT / narrative follow-ups,
@@ -41,6 +45,8 @@
 import Anthropic from 'npm:@anthropic-ai/sdk@1.3.0'
 // @ts-expect-error esm.sh URL resolved at runtime
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+// @ts-expect-error npm specifier resolved by Supabase Edge Runtime
+import { PDFDocument, StandardFonts, rgb } from 'npm:pdf-lib@1.17.1'
 
 // @ts-expect-error Deno global available in Edge Runtime
 const env = Deno.env
@@ -82,6 +88,8 @@ interface AgentResult {
   email: { subject: string; eyebrow: string; title: string } | null
   /* ftep-review: report ids to mark reviewed AFTER the brief is saved. */
   reviewedIds?: string[]
+  /* chief-of-staff: PDFs (base64) to attach to the daily email. */
+  attachments?: { name: string; contentBytes: string }[]
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -251,7 +259,13 @@ async function graphToken(): Promise<string | null> {
   return (await res.json()).access_token as string
 }
 
-async function sendMail(tok: string, subject: string, html: string, from = SENDER): Promise<boolean> {
+async function sendMail(
+  tok: string,
+  subject: string,
+  html: string,
+  attachments: { name: string; contentBytes: string }[] = [],
+  from = SENDER,
+): Promise<boolean> {
   const res = await fetch(`https://graph.microsoft.com/v1.0/users/${from}/sendMail`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
@@ -260,6 +274,16 @@ async function sendMail(tok: string, subject: string, html: string, from = SENDE
         subject,
         body: { contentType: 'HTML', content: html },
         toRecipients: [{ emailAddress: { address: JUSTIN_EMAIL } }],
+        ...(attachments.length
+          ? {
+              attachments: attachments.map((a) => ({
+                '@odata.type': '#microsoft.graph.fileAttachment',
+                name: a.name,
+                contentType: 'application/pdf',
+                contentBytes: a.contentBytes,
+              })),
+            }
+          : {}),
       },
       saveToSentItems: true,
     }),
@@ -268,7 +292,7 @@ async function sendMail(tok: string, subject: string, html: string, from = SENDE
     const txt = (await res.text()).slice(0, 300)
     if (from === SENDER && (res.status === 404 || txt.includes('ErrorInvalidUser') || txt.includes('MailboxNotEnabledForRESTAPI'))) {
       console.warn('[ai-agents] noreply@ unavailable, falling back to', SENDER_FALLBACK)
-      return sendMail(tok, subject, html, SENDER_FALLBACK)
+      return sendMail(tok, subject, html, attachments, SENDER_FALLBACK)
     }
     console.warn('[ai-agents] sendMail failed:', res.status, txt.slice(0, 200))
   }
@@ -345,6 +369,154 @@ function agentEmailShell(eyebrow: string, title: string, briefMd: string): strin
     </p>
     <p style="margin-top:18px;color:#8a8f99;font-size:12px;">Prepared by your AI assistant team (${MODEL}). This brief and its history live on the portal, visible only to you.</p>
   </div>`
+}
+
+/* ── low-rating report PDFs (chief-of-staff attachments) ─────────── */
+
+/* Justin (2026-12-04): any DOR/ICR with a category rated 2 or below
+   rides along with the daily email as a PDF, so he can read the full
+   report without opening the portal. */
+const LOW_SCORE_MAX = 2
+const MAX_PDF_ATTACHMENTS = 10
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function lowCategories(payload: any): string[] {
+  const out: string[] = []
+  const ratings = payload?.ratings ?? {}
+  for (const k of Object.keys(ratings)) {
+    const n = Number(ratings[k]?.score)
+    if (Number.isFinite(n) && n > 0 && n <= LOW_SCORE_MAX) {
+      out.push(`${ratings[k]?.label ?? k} (${n})`)
+    }
+  }
+  return out
+}
+
+/* Helvetica is WinAnsi-only — swap typographic characters, drop the rest. */
+const PDF_CHAR_MAP: Record<string, string> = {
+  '’': "'", '‘': "'", '“': '"', '”': '"',
+  '–': '-', '—': '-', '…': '...', '·': '-', '•': '-',
+}
+function pdfSafe(s: unknown): string {
+  return String(s ?? '')
+    .replace(/\r/g, '')
+    .replace(/\t/g, '  ')
+    .replace(/[^\x20-\x7e\n]/g, (c) => PDF_CHAR_MAP[c] ?? '?')
+}
+
+interface LowReport {
+  kind: string
+  trainee: string
+  evaluator: string
+  eval_date: string
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  payload: any
+}
+
+async function reportPdfBase64(rep: LowReport): Promise<string> {
+  const doc = await PDFDocument.create()
+  const font = await doc.embedFont(StandardFonts.Helvetica)
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold)
+  const navy = rgb(0.094, 0.149, 0.267)
+  const red = rgb(0.72, 0.11, 0.11)
+  const gray = rgb(0.35, 0.38, 0.45)
+  const black = rgb(0.15, 0.17, 0.22)
+  const margin = 54
+  const width = 612
+  let page = doc.addPage([width, 792])
+  let y = 792 - margin
+
+  const ensure = (need: number) => {
+    if (y - need < margin) {
+      page = doc.addPage([width, 792])
+      y = 792 - margin
+    }
+  }
+  const wrap = (text: string, f: typeof font, size: number, maxW: number): string[] => {
+    const lines: string[] = []
+    for (const para of text.split('\n')) {
+      let cur = ''
+      for (const word of para.split(/ +/)) {
+        const cand = cur ? `${cur} ${word}` : word
+        if (f.widthOfTextAtSize(cand, size) <= maxW || !cur) cur = cand
+        else {
+          lines.push(cur)
+          cur = word
+        }
+      }
+      lines.push(cur)
+    }
+    return lines
+  }
+  const write = (text: string, opts: { size?: number; bold?: boolean; color?: ReturnType<typeof rgb>; indent?: number; gap?: number } = {}) => {
+    const size = opts.size ?? 10
+    const f = opts.bold ? bold : font
+    const indent = opts.indent ?? 0
+    for (const ln of wrap(pdfSafe(text), f, size, width - margin * 2 - indent)) {
+      ensure(size + 4)
+      page.drawText(ln, { x: margin + indent, y: y - size, size, font: f, color: opts.color ?? black })
+      y -= size + 4
+    }
+    y -= opts.gap ?? 0
+  }
+
+  const p = rep.payload ?? {}
+  const isDor = rep.kind === 'dor'
+  write('WALLER COUNTY EMS', { size: 14, bold: true, color: navy })
+  write(isDor ? 'FTEP Daily Observation Report (DOR)' : 'FTEP In-Charge Call Evaluation (ICR)', { size: 11, color: gray, gap: 8 })
+
+  write(`Trainee: ${rep.trainee}    Evaluator: ${rep.evaluator}`, { size: 10 })
+  write(`Date: ${rep.eval_date}    Unit: ${p.unit ?? '-'}    Phase: ${p.tierPhase ?? '-'}`, { size: 10 })
+  if (isDor) write(`Training day: ${p.trainingDayNo ?? '-'}    Average: ${p.average ?? '-'}`, { size: 10, gap: 10 })
+  else {
+    write(`Incident: ${p.incidentNo ?? '-'}    Chief complaint: ${p.chiefComplaint ?? '-'}    Level: ${String(p.callLevel ?? '-').toUpperCase()}`, { size: 10 })
+    write(`Average: ${p.average ?? '-'}`, { size: 10, gap: 10 })
+  }
+
+  write('Ratings (1-5; 3 meets the standard; N/O = not observed)', { size: 11, bold: true, color: navy, gap: 2 })
+  const ratings = p.ratings ?? {}
+  for (const k of Object.keys(ratings).sort((a, b) => Number(a) - Number(b))) {
+    const r = ratings[k] ?? {}
+    const n = Number(r.score)
+    const low = Number.isFinite(n) && n > 0 && n <= LOW_SCORE_MAX
+    const scoreTxt = r.score === 'NO' ? 'N/O' : String(r.score ?? '-')
+    write(`${k}. ${r.label ?? ''}  —  ${scoreTxt}${low ? '  << RATED ' + n : ''}`, {
+      size: 9.5,
+      bold: low,
+      color: low ? red : black,
+    })
+  }
+  y -= 8
+
+  if (isDor) {
+    const n = p.narratives ?? {}
+    const sections: Array<[string, unknown]> = [
+      ['Performed best', n.best],
+      ['Needs most improvement', n.least],
+      ['Goal for next shift', n.goal],
+      ['Remediation', n.remedial],
+      ['Situation', n.situation],
+    ]
+    for (const [label, text] of sections) {
+      if (!text || !String(text).trim()) continue
+      write(label, { size: 11, bold: true, color: navy, gap: 2 })
+      write(String(text), { size: 10, gap: 8 })
+    }
+    if (n.remedialMinutes && String(n.remedialMinutes).trim()) {
+      write(`Remediation minutes: ${n.remedialMinutes}`, { size: 10, gap: 8 })
+    }
+  } else if (p.callNotes && String(p.callNotes).trim()) {
+    write('Call notes', { size: 11, bold: true, color: navy, gap: 2 })
+    write(String(p.callNotes), { size: 10, gap: 8 })
+  }
+
+  write('Attached by your AI chief of staff because a category was rated 2 or below. The signed original lives on the portal.', { size: 8, color: gray })
+  return doc.saveAsBase64()
+}
+
+function pdfFileName(rep: LowReport): string {
+  const who = rep.trainee.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '')
+  return `${rep.kind.toUpperCase()}_${rep.eval_date}_${who}.pdf`
 }
 
 /* ── agent: ftep-review ──────────────────────────────────────────── */
@@ -969,13 +1141,25 @@ function chicagoWeekday(): string {
 }
 
 async function runChiefOfStaff(sb: Sb): Promise<AgentResult> {
-  const rows = await q(
-    sb.from('agent_briefs')
-      .select('agent_key, status, headline, brief_md, flags, created_at')
-      .eq('run_date', chicagoDateISO())
-      .neq('agent_key', 'chief-of-staff')
-      .order('created_at', { ascending: true }),
-  )
+  const [rows, reviewedToday] = await Promise.all([
+    q(
+      sb.from('agent_briefs')
+        .select('agent_key, status, headline, brief_md, flags, created_at')
+        .eq('run_date', chicagoDateISO())
+        .neq('agent_key', 'chief-of-staff')
+        .order('created_at', { ascending: true }),
+    ),
+    /* Reports that entered the review cycle since yesterday's email —
+       the FTEP agent's marks plus anything Justin reviewed by hand. Any
+       of them carrying a category rated 2 or below gets its full PDF
+       attached to today's email (Justin, 2026-12-04). */
+    q(
+      sb.from('ftep_reports')
+        .select('id, kind, trainee_id, evaluator_id, eval_date, payload')
+        .eq('status', 'submitted')
+        .gte('reviewed_at', hoursAgoISO(24)),
+    ),
+  ])
   /* Several rows per agent per day are possible (re-fires); ascending
      order means the newest wins. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -985,6 +1169,45 @@ async function runChiefOfStaff(sb: Sb): Promise<AgentResult> {
 
   const expected = chicagoWeekday() === 'Monday' ? [...DAILY_SPECIALISTS, ...MONDAY_SPECIALISTS] : DAILY_SPECIALISTS
   const missing = expected.filter((k) => !latest.has(k))
+
+  /* Low-rated reports → PDF attachments (newest first, capped). */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const lowRated = (reviewedToday as any[])
+    .map((r) => ({ ...r, low: lowCategories(r.payload) }))
+    .filter((r) => r.low.length > 0)
+    .sort((a, b) => String(b.eval_date).localeCompare(String(a.eval_date)))
+  const lowIds = [...new Set(lowRated.flatMap((r) => [r.trainee_id, r.evaluator_id]).filter(Boolean))]
+  const lowPeople = lowIds.length ? await q(sb.from('app_users').select('id, full_name').in('id', lowIds)) : []
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const lowName = new Map((lowPeople as any[]).map((p) => [p.id, p.full_name]))
+
+  const attachments: { name: string; contentBytes: string }[] = []
+  const attachedSummaries: Array<{ attached_pdf: string; kind: string; trainee: string; eval_date: string; categories_rated_2_or_below: string[] }> = []
+  for (const r of lowRated.slice(0, MAX_PDF_ATTACHMENTS)) {
+    const rep: LowReport = {
+      kind: r.kind,
+      trainee: lowName.get(r.trainee_id) ?? 'Unknown',
+      evaluator: lowName.get(r.evaluator_id) ?? 'Unknown',
+      eval_date: String(r.eval_date ?? ''),
+      payload: cleanPayload(r.payload),
+    }
+    try {
+      attachments.push({ name: pdfFileName(rep), contentBytes: await reportPdfBase64(rep) })
+      attachedSummaries.push({
+        attached_pdf: pdfFileName(rep),
+        kind: rep.kind,
+        trainee: rep.trainee,
+        eval_date: rep.eval_date,
+        categories_rated_2_or_below: r.low,
+      })
+    } catch (e) {
+      console.warn('[ai-agents] PDF build failed for report', r.id, e)
+    }
+  }
+  const notAttached = lowRated.slice(MAX_PDF_ATTACHMENTS).map(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (r: any) => `${String(r.kind).toUpperCase()} ${r.eval_date} — ${lowName.get(r.trainee_id) ?? 'Unknown'}`,
+  )
 
   const data = {
     today: chicagoToday(),
@@ -997,12 +1220,14 @@ async function runChiefOfStaff(sb: Sb): Promise<AgentResult> {
       flags: r.flags,
       brief: typeof r.brief_md === 'string' ? r.brief_md.slice(0, 7000) : null,
     })),
+    pdfs_attached_to_this_email: attachedSummaries,
+    low_rated_not_attached: notAttached,
   }
 
   const system = `You are the Chief of Staff, the one AI agent that emails Justin St. John, Clinical Development Officer at Waller County EMS. His specialist agents (FTEP review, compliance chaser, automation sentinel, and on Mondays the testing scheduler and weekly ops brief) file their briefs into his briefing room; you read today's filings and write the single daily email he actually gets. He explicitly does not want to manage five agents, so consolidate ruthlessly and surface only what needs him.
 
 Structure:
-## Needs your attention — the deduplicated, prioritized list of everything across today's filings that requires Justin's action or decision, worst first, each item one or two lines ending in the concrete ask. If nothing does, the single line 'Nothing needs your action today.'
+## Needs your attention — the deduplicated, prioritized list of everything across today's filings that requires Justin's action or decision, worst first, each item one or two lines ending in the concrete ask. If nothing does, the single line 'Nothing needs your action today.' pdfs_attached_to_this_email lists reports from this review cycle where a category was rated 2 or below; the full report PDFs are attached to this very email. Lead this section with one item per attached report: trainee, report, the low categories, and that the PDF is attached (name the file). If low_rated_not_attached is non-empty, add one line noting those exceeded the attachment cap and live on the portal.
 ## Today at a glance — one line per specialist that filed, plain words, status 'empty' filings included (their headline is the line). List each agent in specialists_missing_today here too, as a concern: it was expected to file today and did not.
 Then one short '## <topic>' section per filing with real substance, condensing it to what Justin would want to know in under ~8 bullets; skip filings with nothing worth repeating. Close with one line reminding him the full briefs are in the AI Team room in the portal.
 
@@ -1027,6 +1252,7 @@ Writing rules — these are absolute:
       eyebrow: 'CHIEF OF STAFF',
       title: 'Your daily briefing',
     },
+    attachments,
   }
 }
 
@@ -1057,7 +1283,7 @@ async function runAgent(agent: AgentKey): Promise<void> {
     if (r.email && r.briefMd) {
       const tok = await graphToken()
       if (tok) {
-        emailed = await sendMail(tok, r.email.subject, agentEmailShell(r.email.eyebrow, r.email.title, r.briefMd))
+        emailed = await sendMail(tok, r.email.subject, agentEmailShell(r.email.eyebrow, r.email.title, r.briefMd), r.attachments ?? [])
       }
     }
     const cost = (r.inputTokens * PRICE.input + r.outputTokens * PRICE.output) / 1_000_000
