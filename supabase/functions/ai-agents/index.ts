@@ -45,8 +45,7 @@
 import Anthropic from 'npm:@anthropic-ai/sdk@1.3.0'
 // @ts-expect-error esm.sh URL resolved at runtime
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-// @ts-expect-error npm specifier resolved by Supabase Edge Runtime
-import { PDFDocument, StandardFonts, rgb } from 'npm:pdf-lib@1.17.1'
+import { generateFtepReportPdf, type ReportLike } from './ftepReportPdf.ts'
 
 // @ts-expect-error Deno global available in Edge Runtime
 const env = Deno.env
@@ -392,18 +391,6 @@ function lowCategories(payload: any): string[] {
   return out
 }
 
-/* Helvetica is WinAnsi-only — swap typographic characters, drop the rest. */
-const PDF_CHAR_MAP: Record<string, string> = {
-  '’': "'", '‘': "'", '“': '"', '”': '"',
-  '–': '-', '—': '-', '…': '...', '·': '-', '•': '-',
-}
-function pdfSafe(s: unknown): string {
-  return String(s ?? '')
-    .replace(/\r/g, '')
-    .replace(/\t/g, '  ')
-    .replace(/[^\x20-\x7e\n]/g, (c) => PDF_CHAR_MAP[c] ?? '?')
-}
-
 interface LowReport {
   kind: string
   trainee: string
@@ -411,107 +398,33 @@ interface LowReport {
   eval_date: string
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   payload: any
+  trainee_signature: string | null
+  evaluator_signature: string | null
 }
 
 async function reportPdfBase64(rep: LowReport): Promise<string> {
-  const doc = await PDFDocument.create()
-  const font = await doc.embedFont(StandardFonts.Helvetica)
-  const bold = await doc.embedFont(StandardFonts.HelveticaBold)
-  const navy = rgb(0.094, 0.149, 0.267)
-  const red = rgb(0.72, 0.11, 0.11)
-  const gray = rgb(0.35, 0.38, 0.45)
-  const black = rgb(0.15, 0.17, 0.22)
-  const margin = 54
-  const width = 612
-  let page = doc.addPage([width, 792])
-  let y = 792 - margin
-
-  const ensure = (need: number) => {
-    if (y - need < margin) {
-      page = doc.addPage([width, 792])
-      y = 792 - margin
-    }
+  /* Same generator as the portal (ftepReportPdf.ts is a Deno port of
+     src/lib/ftepReportPdf.ts) so the email attachment is byte-for-byte
+     the format Justin prints from the portal. */
+  const report: ReportLike = {
+    kind: rep.kind === 'dor' ? 'dor' : 'icr',
+    evalDate: rep.eval_date,
+    payload: rep.payload ?? {},
+    traineeSignature: rep.trainee_signature,
+    evaluatorSignature: rep.evaluator_signature,
   }
-  const wrap = (text: string, f: typeof font, size: number, maxW: number): string[] => {
-    const lines: string[] = []
-    for (const para of text.split('\n')) {
-      let cur = ''
-      for (const word of para.split(/ +/)) {
-        const cand = cur ? `${cur} ${word}` : word
-        if (f.widthOfTextAtSize(cand, size) <= maxW || !cur) cur = cand
-        else {
-          lines.push(cur)
-          cur = word
-        }
-      }
-      lines.push(cur)
-    }
-    return lines
+  const doc = await generateFtepReportPdf({
+    report,
+    traineeName: rep.trainee,
+    evaluatorName: rep.evaluator,
+  })
+  const bytes = new Uint8Array(doc.output('arraybuffer') as ArrayBuffer)
+  let bin = ''
+  const CHUNK = 0x8000
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
   }
-  const write = (text: string, opts: { size?: number; bold?: boolean; color?: ReturnType<typeof rgb>; indent?: number; gap?: number } = {}) => {
-    const size = opts.size ?? 10
-    const f = opts.bold ? bold : font
-    const indent = opts.indent ?? 0
-    for (const ln of wrap(pdfSafe(text), f, size, width - margin * 2 - indent)) {
-      ensure(size + 4)
-      page.drawText(ln, { x: margin + indent, y: y - size, size, font: f, color: opts.color ?? black })
-      y -= size + 4
-    }
-    y -= opts.gap ?? 0
-  }
-
-  const p = rep.payload ?? {}
-  const isDor = rep.kind === 'dor'
-  write('WALLER COUNTY EMS', { size: 14, bold: true, color: navy })
-  write(isDor ? 'FTEP Daily Observation Report (DOR)' : 'FTEP In-Charge Call Evaluation (ICR)', { size: 11, color: gray, gap: 8 })
-
-  write(`Trainee: ${rep.trainee}    Evaluator: ${rep.evaluator}`, { size: 10 })
-  write(`Date: ${rep.eval_date}    Unit: ${p.unit ?? '-'}    Phase: ${p.tierPhase ?? '-'}`, { size: 10 })
-  if (isDor) write(`Training day: ${p.trainingDayNo ?? '-'}    Average: ${p.average ?? '-'}`, { size: 10, gap: 10 })
-  else {
-    write(`Incident: ${p.incidentNo ?? '-'}    Chief complaint: ${p.chiefComplaint ?? '-'}    Level: ${String(p.callLevel ?? '-').toUpperCase()}`, { size: 10 })
-    write(`Average: ${p.average ?? '-'}`, { size: 10, gap: 10 })
-  }
-
-  write('Ratings (1-5; 3 meets the standard; N/O = not observed)', { size: 11, bold: true, color: navy, gap: 2 })
-  const ratings = p.ratings ?? {}
-  for (const k of Object.keys(ratings).sort((a, b) => Number(a) - Number(b))) {
-    const r = ratings[k] ?? {}
-    const n = Number(r.score)
-    const low = Number.isFinite(n) && n > 0 && n <= LOW_SCORE_MAX
-    const scoreTxt = r.score === 'NO' ? 'N/O' : String(r.score ?? '-')
-    write(`${k}. ${r.label ?? ''}  —  ${scoreTxt}${low ? '  << RATED ' + n : ''}`, {
-      size: 9.5,
-      bold: low,
-      color: low ? red : black,
-    })
-  }
-  y -= 8
-
-  if (isDor) {
-    const n = p.narratives ?? {}
-    const sections: Array<[string, unknown]> = [
-      ['Performed best', n.best],
-      ['Needs most improvement', n.least],
-      ['Goal for next shift', n.goal],
-      ['Remediation', n.remedial],
-      ['Situation', n.situation],
-    ]
-    for (const [label, text] of sections) {
-      if (!text || !String(text).trim()) continue
-      write(label, { size: 11, bold: true, color: navy, gap: 2 })
-      write(String(text), { size: 10, gap: 8 })
-    }
-    if (n.remedialMinutes && String(n.remedialMinutes).trim()) {
-      write(`Remediation minutes: ${n.remedialMinutes}`, { size: 10, gap: 8 })
-    }
-  } else if (p.callNotes && String(p.callNotes).trim()) {
-    write('Call notes', { size: 11, bold: true, color: navy, gap: 2 })
-    write(String(p.callNotes), { size: 10, gap: 8 })
-  }
-
-  write('Attached by your AI chief of staff because a category was rated 2 or below. The signed original lives on the portal.', { size: 8, color: gray })
-  return doc.saveAsBase64()
+  return btoa(bin)
 }
 
 function pdfFileName(rep: LowReport): string {
@@ -1155,7 +1068,7 @@ async function runChiefOfStaff(sb: Sb): Promise<AgentResult> {
        attached to today's email (Justin, 2026-12-04). */
     q(
       sb.from('ftep_reports')
-        .select('id, kind, trainee_id, evaluator_id, eval_date, payload')
+        .select('id, kind, trainee_id, evaluator_id, eval_date, payload, trainee_signature, evaluator_signature')
         .eq('status', 'submitted')
         .gte('reviewed_at', hoursAgoISO(24)),
     ),
@@ -1189,7 +1102,12 @@ async function runChiefOfStaff(sb: Sb): Promise<AgentResult> {
       trainee: lowName.get(r.trainee_id) ?? 'Unknown',
       evaluator: lowName.get(r.evaluator_id) ?? 'Unknown',
       eval_date: String(r.eval_date ?? ''),
-      payload: cleanPayload(r.payload),
+      /* Raw payload: this renders the portal-format PDF for Justin's
+         eyes only (never model input — only attachedSummaries reach
+         the model), and the signature blocks must match the portal. */
+      payload: r.payload,
+      trainee_signature: r.trainee_signature ?? null,
+      evaluator_signature: r.evaluator_signature ?? null,
     }
     try {
       attachments.push({ name: pdfFileName(rep), contentBytes: await reportPdfBase64(rep) })
@@ -1349,12 +1267,72 @@ Deno.serve(async (req: Request) => {
   }
 
   let agent = ''
+  let reportId = ''
   try {
-    const body = (await req.json()) as { agent?: string }
+    const body = (await req.json()) as { agent?: string; report_id?: string }
     agent = body.agent ?? ''
+    reportId = body.report_id ?? ''
   } catch {
     return json({ error: 'invalid JSON' }, 400)
   }
+
+  /* Proof mode (secret-gated, no email): render ONE report through the
+     same generator the chief-of-staff attachments use and return it
+     inline — to verify the format matches the portal PDFs. */
+  if (agent === 'pdf-proof') {
+    const sb = createClient(env.get('SUPABASE_URL')!, env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+    /* Proof objects are temporary: purge earlier ones on every call
+       (direct SQL deletes on storage.objects are blocked by a guard
+       trigger, so the function cleans up after itself). A call without
+       report_id is purge-only. */
+    const { data: old } = await sb.storage.from('clinical-docs').list('agent-pdf-proof', { limit: 100 })
+    if (old?.length) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await sb.storage.from('clinical-docs').remove(old.map((o: any) => `agent-pdf-proof/${o.name}`))
+    }
+    if (!reportId) return json({ ok: true, purged: old?.length ?? 0 })
+    const { data: r, error } = await sb
+      .from('ftep_reports')
+      .select('id, kind, trainee_id, evaluator_id, eval_date, payload, trainee_signature, evaluator_signature')
+      .eq('id', reportId)
+      .maybeSingle()
+    if (error || !r) return json({ error: error?.message ?? 'report not found' }, 404)
+    const { data: ppl } = await sb
+      .from('app_users')
+      .select('id, full_name')
+      .in('id', [r.trainee_id, r.evaluator_id].filter(Boolean))
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const nm = new Map(((ppl ?? []) as any[]).map((p) => [p.id, p.full_name]))
+    const rep: LowReport = {
+      kind: r.kind,
+      trainee: nm.get(r.trainee_id) ?? 'Unknown',
+      evaluator: nm.get(r.evaluator_id) ?? 'Unknown',
+      eval_date: String(r.eval_date ?? ''),
+      payload: r.payload,
+      trainee_signature: r.trainee_signature ?? null,
+      evaluator_signature: r.evaluator_signature ?? null,
+    }
+    try {
+      /* Upload to the private clinical-docs bucket and hand back a
+         short-lived signed URL: the PDF can be inspected without the
+         secret leaving the database or a megabyte of base64 riding the
+         response. The purge above keeps the prefix empty over time. */
+      const b64 = await reportPdfBase64(rep)
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+      const name = pdfFileName(rep)
+      const path = `agent-pdf-proof/${Date.now()}_${name}`
+      const up = await sb.storage.from('clinical-docs').upload(path, bytes, { contentType: 'application/pdf', upsert: true })
+      if (up.error) return json({ ok: false, error: `upload failed: ${up.error.message}` }, 500)
+      const signed = await sb.storage.from('clinical-docs').createSignedUrl(path, 600)
+      if (signed.error || !signed.data?.signedUrl) {
+        return json({ ok: false, error: `sign failed: ${signed.error?.message ?? 'no url'}` }, 500)
+      }
+      return json({ ok: true, name, path, bytes: bytes.length, url: signed.data.signedUrl })
+    } catch (e) {
+      return json({ ok: false, error: String((e as Error)?.stack ?? e) }, 500)
+    }
+  }
+
   if (!(agent in AGENTS)) return json({ error: `unknown agent '${agent}'` }, 400)
 
   /* Answer fast (pg_net times out at 5s), keep working in the background. */
