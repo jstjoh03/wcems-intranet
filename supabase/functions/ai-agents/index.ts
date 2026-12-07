@@ -1065,12 +1065,15 @@ async function runChiefOfStaff(sb: Sb): Promise<AgentResult> {
     /* Reports that entered the review cycle since yesterday's email —
        the FTEP agent's marks plus anything Justin reviewed by hand. Any
        of them carrying a category rated 2 or below gets its full PDF
-       attached to today's email (Justin, 2026-12-04). */
+       attached to today's email (Justin, 2026-12-04). Only reports
+       SUBMITTED in the last day attach: a backlog-clearing review pass
+       must not flood the email with month-old PDFs (Justin, 2026-12-07). */
     q(
       sb.from('ftep_reports')
         .select('id, kind, trainee_id, evaluator_id, eval_date, payload, trainee_signature, evaluator_signature')
         .eq('status', 'submitted')
-        .gte('reviewed_at', hoursAgoISO(24)),
+        .gte('reviewed_at', hoursAgoISO(24))
+        .gte('submitted_at', hoursAgoISO(26)),
     ),
   ])
   /* Several rows per agent per day are possible (re-fires); ascending
