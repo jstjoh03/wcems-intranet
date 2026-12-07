@@ -21,6 +21,7 @@ import {
 } from '@/constants/pipelineGates'
 import { FTEP_PROGRAM_PHASES, FTEP_DAY_STANDARDS } from '@/constants/ftepForms'
 import { generateFtepReportPdf } from '@/lib/ftepReportPdf'
+import { generateFinalReleasePdf } from '@/lib/finalReleasePdf'
 import type { FtepTimeline, FtepDayRow } from '@/composables/useFtepTimeline'
 import type { PipelinePerson } from '@/types'
 
@@ -49,7 +50,23 @@ const emit = defineEmits<{
   credential: []
   /** Advancement recommendation letter (2 required for in-charge). */
   recommend: []
+  /** Open the test scheduling modal for this trainee. */
+  schedule: []
 }>()
+
+/** Printable Final Release form, prefilled for this trainee — the
+ *  paper sheet the CDO + Assistant Chief sign after the test. */
+async function printFinalRelease() {
+  const t = TRANSITIONS[props.timeline?.transition ?? 'P1C_P1']
+  const doc = await generateFinalReleasePdf({
+    traineeName: props.person.fullName,
+    certLevel: props.person.record.certLevel ?? undefined,
+    transitionLabel: t?.label,
+    toLabel: t?.toLabel,
+    requiresLetters: props.timeline?.transition === 'P1_P2',
+  })
+  doc.save(`final-release_${props.person.fullName.replace(/\s+/g, '-').toLowerCase()}.pdf`)
+}
 
 const router = useRouter()
 const { ftepTrackFor, gateStatsFor, gatesFor, personById } = useClinical()
@@ -513,6 +530,8 @@ const menuOpen = ref(false)
                 Advancement recommendation (2 needed)
               </button>
               <button type="button" @click="emit('quickview')">Quick view — schedule &amp; progress</button>
+              <button v-if="canEdit" type="button" @click="emit('schedule')">Schedule test…</button>
+              <button v-if="canEdit" type="button" @click="printFinalRelease">Final release form (PDF)</button>
               <button v-if="canEdit" type="button" @click="toggle('phases')">
                 {{ openBlock === 'phases' ? 'Hide phase editor' : 'Edit phases & days (manual)' }}
               </button>

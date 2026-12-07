@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
+import { useRouter } from 'vue-router'
 import { BookOpen, Plus, Trash2 } from 'lucide-vue-next'
+import { generateFinalReleasePdf } from '@/lib/finalReleasePdf'
 import {
   useFtepResources,
   AUDIENCE_LABELS,
@@ -23,7 +25,20 @@ const props = defineProps<{
   title?: string
 }>()
 
+const router = useRouter()
 const lib = useFtepResources()
+
+/** Printable credentialing checklists (existing print view, per transition). */
+const CHECKLIST_LINKS = [
+  { key: 'P1C_P1', label: 'P1C → P1' },
+  { key: 'P1_P2', label: 'P1 → P2' },
+  { key: 'EC_EMT', label: 'EC → EMT' },
+] as const
+
+async function printBlankFinalRelease() {
+  const doc = await generateFinalReleasePdf({})
+  doc.save('final-release-form-blank.pdf')
+}
 
 const sorted = computed(() =>
   [...lib.resources.value].sort((a, b) => a.sort - b.sort || a.title.localeCompare(b.title)),
@@ -100,6 +115,27 @@ async function removeDoc(r: FtepResource) {
       {{ props.title ?? 'Resources' }}
       <span class="frc__hd-hint">handbooks · program guides · workbooks · blank forms</span>
     </div>
+
+    <!-- Built-in printables — generated on the approved minimal
+         letterhead, no upload needed (Justin, 2026-12-08) -->
+    <button v-if="editable" type="button" class="frc__row" @click="printBlankFinalRelease">
+      <span class="frc__cat">Form</span>
+      <span class="frc__title">Final Release · Credentialing Form (blank)</span>
+      <span class="frc__meta">generated · CDO + Assistant Chief signatures</span>
+    </button>
+    <template v-if="editable">
+      <button
+        v-for="t in CHECKLIST_LINKS"
+        :key="t.key"
+        type="button"
+        class="frc__row"
+        @click="router.push(`/clinical/credential-checklist/${t.key}`)"
+      >
+        <span class="frc__cat">Form</span>
+        <span class="frc__title">Credentialing checklist — {{ t.label }} (printable)</span>
+        <span class="frc__meta">generated</span>
+      </button>
+    </template>
 
     <button
       v-for="r in sorted"

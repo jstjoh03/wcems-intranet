@@ -78,7 +78,7 @@ function fmtY(iso: string | null): string {
     <template v-else-if="tl">
       <div class="ftl__est">
         <div class="ftl__est-main">
-          <span class="ftl__est-label">Estimated ready to test{{ tl.transition === 'P1C_P1' ? ' (P1)' : ' (P2)' }}</span>
+          <span class="ftl__est-label">Estimated ready to test{{ tl.transition === 'P1C_P1' ? ' (P1)' : tl.transition === 'EC_EMT' ? ' (EMT)' : ' (P2)' }}</span>
           <span class="ftl__est-date">{{ fmtY(tl.estTestStd) }}</span>
           <span class="ftl__est-sub">standard pace · minimum {{ fmtY(tl.estTestMin) }}<template v-if="tl.capAt"> · calendar cap {{ fmtY(tl.capAt) }}</template></span>
           <span v-if="tl.accelerated" class="ftl__accel">Accelerated pathway</span>

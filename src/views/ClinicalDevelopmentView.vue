@@ -8,6 +8,7 @@ import { usePipeline } from '@/composables/usePipeline'
 import { useFtep } from '@/composables/useFtep'
 import { useExams } from '@/composables/useExams'
 import { useClinicalDocs, FOLDER_LABELS } from '@/composables/useClinicalDocs'
+import { useTestSchedules, type TestSchedule } from '@/composables/useTestSchedules'
 import { useFtoEvalRequests } from '@/composables/useFtoEvalRequests'
 import { useProtocolSkills } from '@/composables/useProtocolSkills'
 import {
@@ -17,6 +18,7 @@ import {
 import { generateFtepReportPdf } from '@/lib/ftepReportPdf'
 import SignaturePad from '@/components/primitives/SignaturePad.vue'
 import FtepResourcesCard from '@/components/clinical/FtepResourcesCard.vue'
+import FtepScheduleTimeline from '@/components/clinical/FtepScheduleTimeline.vue'
 import ClinicalPipPanel from '@/components/clinical/ClinicalPipPanel.vue'
 import { usePips } from '@/composables/usePips'
 import ClinicalMessageThread from '@/components/clinical/ClinicalMessageThread.vue'
@@ -298,6 +300,34 @@ const myExams = computed(() =>
     title: exams.definitionById(a.examId)?.title ?? 'Protocol examination',
   })),
 )
+
+/* Scheduled tests — upcoming, shown as a banner (Justin, 2026-12-08). */
+const testSched = useTestSchedules()
+const myTests = ref<TestSchedule[]>([])
+watch(
+  () => myRecord.value?.userId,
+  async (uid) => {
+    if (!uid) return
+    const today = new Date().toISOString().slice(0, 10)
+    myTests.value = (await testSched.listFor(uid)).filter(
+      (t) => t.status === 'scheduled' && t.scheduledDate >= today,
+    )
+  },
+  { immediate: true },
+)
+const TEST_KIND_LABELS: Record<TestSchedule['kind'], string> = {
+  credentialing: 'credentialing test',
+  protocol_exam: 'protocol exam',
+  megacode: 'megacode',
+  other: 'test',
+}
+function fmtTestDay(iso: string): string {
+  return new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+  })
+}
 
 const myDocs = computed(() =>
   myRecord.value ? clindocs.docsFor(myRecord.value.userId) : [],
@@ -595,6 +625,20 @@ async function submitSign() {
             class="btn btn-primary"
             @click="router.push(`/exam/${x.a.id}`)"
           >{{ x.a.status === 'in_progress' ? 'Resume exam' : 'Begin exam' }}</button>
+        </div>
+
+        <!-- Scheduled test banner -->
+        <div v-for="t in myTests" :key="t.id" class="cd__testbanner reveal">
+          <b>Your {{ TEST_KIND_LABELS[t.kind] }} is scheduled: {{ fmtTestDay(t.scheduledDate) }}</b>
+          · {{ t.startTime }}–{{ t.endTime }} · {{ t.location }}
+          <template v-if="t.note"> · {{ t.note }}</template>
+        </div>
+
+        <!-- Schedule-linked timeline — estimated eligible-to-test date
+             (same engine the clinical board uses; trainees asked to see
+             their own estimate, Justin 2026-12-07) -->
+        <div class="reveal" style="animation-delay: 60ms">
+          <FtepScheduleTimeline :person="myRecord" />
         </div>
 
         <div class="cd__me-detail reveal" style="animation-delay: 80ms">
@@ -971,6 +1015,18 @@ async function submitSign() {
   color: oklch(0.42 0.1 75);
 }
 .cd__signbanner b { color: oklch(0.35 0.1 75); }
+
+/* Scheduled-test banner (crew) */
+.cd__testbanner {
+  margin-bottom: 14px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--color-brand-50, oklch(0.96 0.02 250));
+  border: 1px solid oklch(0.85 0.05 250);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.cd__testbanner b { color: var(--color-brand-700, oklch(0.4 0.09 255)); }
 .cd__signchip {
   flex-shrink: 0;
   font-size: 10.5px;

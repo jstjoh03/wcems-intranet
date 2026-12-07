@@ -8,6 +8,7 @@ import FtepSectionTabs from '@/components/clinical/FtepSectionTabs.vue'
 import FtepTraineeQuickview from '@/components/clinical/FtepTraineeQuickview.vue'
 import FtepTraineeCard from '@/components/clinical/FtepTraineeCard.vue'
 import AdvancementRecordDrawer from '@/components/clinical/AdvancementRecordDrawer.vue'
+import TestScheduleModal from '@/components/clinical/TestScheduleModal.vue'
 import ClinicalMessageThread from '@/components/clinical/ClinicalMessageThread.vue'
 import { useClinicalDocs } from '@/composables/useClinicalDocs'
 import { useClinical } from '@/composables/useClinical'
@@ -187,6 +188,9 @@ const awaitingEnrollment = computed(() =>
 
 /* ── Trainee quickview — click the card for the planning picture ──── */
 const quickview = ref<PipelinePerson | null>(null)
+
+/* Test scheduling modal (Justin, 2026-12-08). */
+const scheduleFor = ref<PipelinePerson | null>(null)
 function openQuickview(p: PipelinePerson, e: MouseEvent) {
   const t = e.target as HTMLElement
   /* Interactive regions keep their own behavior. */
@@ -780,6 +784,7 @@ async function review(r: FtepReport) {
           @report="(k) => startReport(p, k)"
           @recommend="startRecommendation(p)"
           @credential="router.push(`/clinical/people/${p.userId}`)"
+          @schedule="scheduleFor = p"
         />
         <div
           v-else
@@ -887,6 +892,14 @@ async function review(r: FtepReport) {
 
       <!-- Trainee quickview -->
       <FtepTraineeQuickview :person="quickview" @close="quickview = null" />
+
+      <!-- Test scheduling -->
+      <TestScheduleModal
+        v-if="scheduleFor"
+        :person="scheduleFor"
+        :timeline="timelines[scheduleFor.userId] ?? null"
+        @close="scheduleFor = null"
+      />
 
       <!-- Phase Advancement Record -->
       <AdvancementRecordDrawer
