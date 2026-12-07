@@ -766,6 +766,9 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
                     <button v-else-if="i.status === 'ordered'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="markReceived(o, i)">Mark received</button>
                     <button v-else-if="i.status === 'received'" type="button" class="uad__act uad__act--primary" @click="markNotified(o, i)">Notify employee</button>
                     <button v-else-if="i.status === 'notified'" type="button" class="uad__act uad__act--primary" @click="markDelivered(o, i)">Mark delivered</button>
+                    <!-- Already handed over without the notify step (Justin, 2026-12-07):
+                         a received item can go straight to delivered, clearing the queue. -->
+                    <button v-if="i.status === 'received'" type="button" class="uad__act" @click="markDelivered(o, i)">Mark delivered</button>
                     <button v-if="!isFinal(i)" type="button" class="uad__act uad__act--deny" @click="denyItem(o, i)">Deny</button>
                   </div>
                 </div>
