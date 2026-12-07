@@ -50,8 +50,11 @@ export interface CertComplianceRow {
 
 export interface CertComplianceGroup {
   title: string
-  /** By-cert mode: % of tracked personnel compliant with this item. */
+  /** % of the section's full roster with no open items (complete). */
   pct?: number | null
+  /** People with open items in the FULL section — shown instead of
+   *  rows.length so issues-only pages still report the real count. */
+  openCount?: number
   rows: CertComplianceRow[]
 }
 
@@ -161,8 +164,10 @@ export async function generateCertComplianceReportPdf(
     : input.issuesOnly
       ? 'showing people with open items only'
       : 'all tracked personnel'
+  const overallPct =
+    input.totals.people > 0 ? Math.round((input.totals.compliant / input.totals.people) * 100) : 100
   doc.text(
-    `${input.totals.compliant} of ${input.totals.people} fully compliant  ·  ${scope}`,
+    `${input.totals.compliant} of ${input.totals.people} fully compliant (${overallPct}% complete)  ·  ${scope}`,
     MARGIN,
     y,
   )
@@ -205,8 +210,8 @@ export async function generateCertComplianceReportPdf(
     doc.setTextColor(...INK_SOFT)
     const headNote =
       group.pct === null || group.pct === undefined
-        ? `${group.rows.length}`
-        : `${group.rows.length} open  ·  ${group.pct}% compliant`
+        ? `${group.openCount ?? group.rows.length}`
+        : `${group.openCount ?? group.rows.length} open  ·  ${group.pct}% complete`
     doc.text(headNote, MARGIN + titleW + 14, y)
     y += 6
     doc.setDrawColor(...GOLD)

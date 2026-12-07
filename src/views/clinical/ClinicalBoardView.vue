@@ -404,7 +404,10 @@ async function boardPdf(kind: 'view' | 'download'): Promise<void> {
       for (const { n, i } of picked) {
         const c = r.cells[i]
         if (c.state === 'na') continue
-        if (c.state === 'missing' || c.state === 'expired') bad = true
+        /* Open item = missing, expired, OR a tracked rollout item not yet
+           completed (noCard) — the ALERRT case. "Not completed" people
+           were counting as fully compliant (Justin, 2026-12-08). */
+        if (c.state === 'missing' || c.state === 'expired' || c.noCard) bad = true
         if (pdfIssuesOnly.value && c.state !== 'missing' && c.state !== 'expired' && c.state !== 'soon') continue
         const line = cellLine(n, c)
         if (line) items.push(line)
@@ -420,25 +423,31 @@ async function boardPdf(kind: 'view' | 'download'): Promise<void> {
       }
     })
 
-    const shown = pdfIssuesOnly.value ? prows.filter((p) => p.items.length > 0) : prows
-    const section = (title: string, list: PRow[]): CertComplianceGroup | null => {
+    /* Percentages run over the WHOLE section, not just the people
+       printed — in issues-only mode the old math divided by the open
+       list and reported "100% compliant" over a page of incompletes
+       (Justin, 2026-12-08). */
+    const section = (title: string, all: PRow[]): CertComplianceGroup | null => {
+      if (!all.length) return null
+      const open = all.filter((p) => p.bad).length
+      const list = pdfIssuesOnly.value ? all.filter((p) => p.items.length > 0) : all
       if (!list.length) return null
-      const compliant = list.filter((p) => !p.bad).length
       return {
         title,
-        pct: Math.round((compliant / list.length) * 100),
+        pct: Math.round(((all.length - open) / all.length) * 100),
+        openCount: open,
         rows: [...list]
           .sort((a, b) => a.name.localeCompare(b.name))
           .map((p) => ({ name: p.name, level: p.level, items: p.items, note: '' })),
       }
     }
-    const ft = shown.filter((p) => p.fullTime)
+    const ft = prows.filter((p) => p.fullTime)
     const groups = [
       section('Shift A — full-time', ft.filter((p) => p.shift === 'A')),
       section('Shift B — full-time', ft.filter((p) => p.shift === 'B')),
       section('Shift C — full-time', ft.filter((p) => p.shift === 'C')),
       section('Full-time — no shift assigned', ft.filter((p) => !p.shift)),
-      section('Part-time & volunteers', shown.filter((p) => !p.fullTime)),
+      section('Part-time & volunteers', prows.filter((p) => !p.fullTime)),
     ].filter((g): g is CertComplianceGroup => g !== null)
 
     const pdf = await generateCertComplianceReportPdf({
