@@ -27,6 +27,12 @@ export interface MegacodeScenario {
   dispatch: string
   phases: MegacodePhase[]
   branches: { path: 'A' | 'B'; text: string }[]
+  /** Section 2 of the evaluation form for THIS scenario — the exact
+   *  rhythms the script runs, each "identified AND treated per
+   *  protocol". Replaces the old generic rhythm list, which didn't
+   *  match every scenario (no SVT row for #2, wrong treatment cue for
+   *  the hyperkalemia bradycardia in #3 — Justin, 2026-12-08). */
+  rhythms: { key: string; label: string }[]
   scoringNote: string
   prompts: string
 }
@@ -73,6 +79,11 @@ export const MEGACODE_SCENARIOS: MegacodeScenario[] = [
         text:
           'Gaps (shock delayed >60 sec, missed epi, CPR interruptions >10 sec): VF degrades to asystole — Rhythm 3 (confirmed in two leads, ETCO2 9). Expect: epinephrine, bicarbonate/calcium consideration, causes. If they tighten up, hold one round then end with an OLMC consult for direction — no field termination on standing order. No ROSC on this path. End.',
       },
+    ],
+    rhythms: [
+      { key: 'r_block3', label: '3rd-degree AV block — transcutaneous pacing with sedation (atropine attempt acceptable, recognized as ineffective)' },
+      { key: 'r_vf', label: 'VF — CPR, defibrillation, epinephrine, amiodarone' },
+      { key: 'r_outcome', label: 'PEA / asystole — epinephrine, causes verbalized (beta-blocker toxicity: calcium consideration, fluids)' },
     ],
     scoringNote:
       'The block, VF, and PEA (or asystole) are the three rhythms on the evaluation form. Path B typically also documents the automatic fails: ineffective compressions >10 seconds, two or more mistreated rhythms.',
@@ -121,6 +132,11 @@ export const MEGACODE_SCENARIOS: MegacodeScenario[] = [
           'Gaps (shock delayed >60 sec, sync left ON in VF, sedation given to a hypotensive patient, CPR interruptions >10 sec): VF degrades to asystole — Rhythm 3 (confirmed in two leads, ETCO2 8). Expect: epinephrine, bicarbonate consideration for prolonged downtime, causes verbalized. If they tighten up, hold one round then end with an OLMC consult for direction — no field termination on standing order. No ROSC on this path. End.',
       },
     ],
+    rhythms: [
+      { key: 'r_svt', label: 'Unstable SVT — synchronized cardioversion (SYNC verbalized; no sedation while hypotensive per 2.48)' },
+      { key: 'r_vf', label: 'VF — CPR, defibrillation with sync OFF, epinephrine, amiodarone' },
+      { key: 'r_outcome', label: 'PEA / asystole — epinephrine, H’s and T’s verbalized' },
+    ],
     scoringNote:
       'The SVT, VF, and PEA (or asystole) are the three rhythms on the evaluation form. Path B typically also documents: sync not verbalized, mistreated rhythm, sedation of a hypotensive patient.',
     prompts:
@@ -167,6 +183,11 @@ export const MEGACODE_SCENARIOS: MegacodeScenario[] = [
         text:
           'Gaps (calcium never given, bicarbonate pushed through the same line as calcium, CPR interruptions >10 sec): PEA degrades to asystole — Rhythm 3 (confirmed in two leads, ETCO2 9). Expect: epinephrine continued, bicarbonate repeat consideration per protocol, causes verbalized. End with an OLMC consult for direction — no field termination on standing order. No ROSC on this path. End.',
       },
+    ],
+    rhythms: [
+      { key: 'r_hyperk_brady', label: 'Wide-complex bradycardia (hyperkalemia) — calcium chloride, bicarbonate (separate line), albuterol; NOT atropine/pacing fixation' },
+      { key: 'r_pea', label: 'PEA — CPR, epinephrine, calcium and bicarbonate per 2.42' },
+      { key: 'r_outcome', label: 'Post-calcium sinus rhythm / asystole — reassessment, causes verbalized' },
     ],
     scoringNote:
       'The wide-complex bradycardia, PEA, and the post-calcium sinus rhythm (or asystole) are the three rhythms on the evaluation form. Path B typically also documents: mistreated rhythm (pacing or atropine fixation while potassium goes untreated), calcium and bicarbonate mixed in one line.',
@@ -215,6 +236,11 @@ export const MEGACODE_SCENARIOS: MegacodeScenario[] = [
           'Gaps (naloxone fixation before ventilation, poor mask seal, CPR interruptions >10 sec): PEA degrades to asystole — Rhythm 3 (confirmed in two leads, ETCO2 7). Expect: epinephrine continued, bicarbonate consideration for prolonged downtime, causes verbalized. End with an OLMC consult for direction — no field termination on standing order. No ROSC on this path. End.',
       },
     ],
+    rhythms: [
+      { key: 'r_brady_hypovent', label: 'Sinus bradycardia (hypoventilating) — ventilation FIRST, naloxone titrated to respirations' },
+      { key: 'r_pea', label: 'PEA — CPR, epinephrine, airway/oxygenation as the cause; naloxone not an arrest priority' },
+      { key: 'r_outcome', label: 'ROSC rhythm / asystole — post-arrest care per 2.40, or causes verbalized' },
+    ],
     scoringNote:
       'The sinus bradycardia, PEA, and the ROSC rhythm (or asystole) are the three rhythms on the evaluation form. Path B typically also documents: delayed ventilation, naloxone prioritized over compressions in arrest.',
     prompts:
@@ -262,6 +288,11 @@ export const MEGACODE_SCENARIOS: MegacodeScenario[] = [
           'Gaps (pads delayed, first shock >60 sec, long pauses for pulse checks): VF persists through two more shocks, then degrades to asystole — Rhythm 3 (confirmed in two leads, ETCO2 8). Expect: epinephrine continued, bicarbonate after the 3rd epi per 2.52, causes verbalized. End with an OLMC consult for direction — no field termination on standing order. No ROSC on this path. End.',
       },
     ],
+    rhythms: [
+      { key: 'r_stemi', label: 'Sinus with anterior STEMI — ASA, nitro per 2.17, STEMI alert, PCI destination, pads ready' },
+      { key: 'r_vf', label: 'VF (witnessed) — immediate defibrillation, CPR, epinephrine, amiodarone; lidocaine if refractory per 2.52' },
+      { key: 'r_outcome', label: 'ROSC rhythm / asystole — post-arrest per 2.40 (NO nitro post-arrest), or causes verbalized' },
+    ],
     scoringNote:
       'The sinus-with-STEMI rhythm, VF, and the ROSC rhythm (or asystole) are the three rhythms on the evaluation form. Path B typically also documents: delayed defibrillation on a witnessed arrest, ineffective compressions >10 seconds.',
     prompts:
@@ -308,6 +339,11 @@ export const MEGACODE_SCENARIOS: MegacodeScenario[] = [
         text:
           'Gaps (magnesium never given, shocks without addressing the cause, interruptions >10 sec): torsades recurs after every shock, then degrades to asystole — Rhythm 3 (confirmed in two leads, ETCO2 9). Expect: epinephrine continued, causes verbalized — the magnesium miss is the debrief centerpiece. End with an OLMC consult for direction — no field termination on standing order. No ROSC on this path. End.',
       },
+    ],
+    rhythms: [
+      { key: 'r_longqt', label: 'Sinus with frequent PVCs (long QT) — recognized as pre-arrest, pads on early, transport without delay' },
+      { key: 'r_torsades', label: 'Torsades de pointes — named out loud; magnesium sulfate 2 g EARLY per 2.52, defibrillation, epinephrine' },
+      { key: 'r_outcome', label: 'ROSC rhythm / asystole — post-arrest per 2.40 with recurrence vigilance, or causes verbalized' },
     ],
     scoringNote:
       'The sinus-with-PVCs rhythm, torsades, and the ROSC rhythm (or asystole) are the three rhythms on the evaluation form. Path B typically also documents: mistreated rhythm (torsades run as generic VF with no magnesium).',
@@ -359,7 +395,12 @@ export interface MegacodeChecks {
 
 /** Paper-form scoring: all of Section 1 and 3, at least three rhythms,
  *  and no automatic fail. Total prints as "n / 12 minimum". */
-export function megacodeScore(c: MegacodeChecks): {
+export function megacodeScore(
+  c: MegacodeChecks,
+  /** The scenario's own rhythm rows; the legacy generic list only as a
+   *  fallback for historical payloads. */
+  rhythmList: { key: string; label: string }[] = MEGACODE_RHYTHMS,
+): {
   points: number
   s1Done: boolean
   s3Done: boolean
@@ -369,7 +410,7 @@ export function megacodeScore(c: MegacodeChecks): {
 } {
   const s1 = MEGACODE_SECTION1.filter((i) => c.s1[i.key]).length
   const s3 = MEGACODE_SECTION3.filter((i) => c.s3[i.key]).length
-  const rhythms = MEGACODE_RHYTHMS.filter((i) => c.rhythms[i.key]).length
+  const rhythms = rhythmList.filter((i) => c.rhythms[i.key]).length
   const autoFailed = MEGACODE_AUTOFAILS.some((i) => c.autofails[i.key])
   const s1Done = s1 === MEGACODE_SECTION1.length
   const s3Done = s3 === MEGACODE_SECTION3.length

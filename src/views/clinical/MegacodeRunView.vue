@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, ChevronDown, Check, AlertTriangle } from 'lucide-vue-next'
 import SignaturePad from '@/components/primitives/SignaturePad.vue'
@@ -50,7 +50,13 @@ const scenario = computed(() => MEGACODE_SCENARIOS.find((s) => s.key === scenari
 const scriptOpen = ref(true)
 
 const checks = ref<MegacodeChecks>({ s1: {}, rhythms: {}, s3: {}, autofails: {}, attempt: 1 })
-const score = computed(() => megacodeScore(checks.value))
+const score = computed(() => megacodeScore(checks.value, scenario.value?.rhythms ?? undefined))
+
+/* Scenarios share some rhythm keys (r_vf, r_outcome) — switching the
+   scenario mid-form must not carry checked boxes across. */
+watch(scenarioKey, () => {
+  checks.value.rhythms = {}
+})
 const comments = ref('')
 const examinerSig = ref<string | null>(null)
 const candidateSig = ref<string | null>(null)
@@ -138,6 +144,7 @@ async function save() {
         scenarioNo: scenario.value.no,
         dateIso,
         checks: checks.value,
+        rhythms: scenario.value.rhythms,
         comments: comments.value,
         examinerSignature: examinerSig.value,
         candidateSignature: candidateSig.value,
@@ -288,8 +295,8 @@ async function save() {
       </section>
 
       <section class="mr__fsect">
-        <h2 class="mr__secthead">Section 2 — Rhythm management <small>run at least three · identified AND treated per protocol</small></h2>
-        <label v-for="i in MEGACODE_RHYTHMS" :key="i.key" class="mr__crit">
+        <h2 class="mr__secthead">Section 2 — Rhythm management <small>this scenario's rhythms · identified AND treated per protocol</small></h2>
+        <label v-for="i in scenario?.rhythms ?? MEGACODE_RHYTHMS" :key="i.key" class="mr__crit">
           <input v-model="checks.rhythms[i.key]" type="checkbox" />
           <span class="mr__critlabel" :class="{ 'mr__critlabel--done': checks.rhythms[i.key] }">{{ i.label }}</span>
         </label>

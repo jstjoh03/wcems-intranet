@@ -54,6 +54,9 @@ export interface MegacodePdfInput {
   scenarioNo: number
   dateIso: string
   checks: MegacodeChecks
+  /** The scenario's own Section 2 rhythm rows; legacy generic list
+   *  renders when omitted (historical payloads). */
+  rhythms?: { key: string; label: string }[]
   comments: string
   examinerSignature: string | null
   candidateSignature: string | null
@@ -144,7 +147,8 @@ export async function generateMegacodeEvalPdf(input: MegacodePdfInput): Promise<
     y += lines.length * 11.5 + 5
   }
 
-  const score = megacodeScore(input.checks)
+  const rhythmRows = input.rhythms ?? MEGACODE_RHYTHMS
+  const score = megacodeScore(input.checks, rhythmRows)
 
   pageHeader()
   doc.setFont('helvetica', 'bold')
@@ -178,13 +182,13 @@ export async function generateMegacodeEvalPdf(input: MegacodePdfInput): Promise<
   for (const i of MEGACODE_SECTION1) checkRow(i.label, !!input.checks.s1[i.key])
   y += 4
 
-  sectionRule('Section 2 — Rhythm management (examiner runs at least three)')
+  sectionRule("Section 2 — Rhythm management (this scenario's rhythms)")
   doc.setFont('helvetica', 'italic')
   doc.setFontSize(8)
   doc.setTextColor(...MUTED)
   doc.text('Point awarded when the rhythm is correctly identified AND treated per protocol.', MARGIN, y)
   y += 12
-  for (const i of MEGACODE_RHYTHMS) checkRow(i.label, !!input.checks.rhythms[i.key], true)
+  for (const i of rhythmRows) checkRow(i.label, !!input.checks.rhythms[i.key], true)
   y += 4
 
   sectionRule('Section 3 — Post-resuscitation (one point each)')
