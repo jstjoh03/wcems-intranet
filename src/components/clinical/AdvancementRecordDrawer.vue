@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { X, Check, AlertTriangle } from 'lucide-vue-next'
-import SignaturePad from '@/components/primitives/SignaturePad.vue'
 import { useClinical } from '@/composables/useClinical'
 import { usePipeline } from '@/composables/usePipeline'
 import { useFtep } from '@/composables/useFtep'
@@ -19,8 +18,10 @@ import type { PipelinePerson } from '@/types'
  * completion (the computable ones verify themselves and show their
  * evidence; the paper-world ones the CDO certifies by hand), any
  * one-time documented exception (ftep_rule_waivers — the program rule
- * itself is unchanged), the next phase's start + FTO, and the
- * employee + FTO signatures on this device. Saving signs as the CDO:
+ * itself is unchanged), and the next phase's start + FTO. No employee
+ * or FTO signature is collected (program update, Dec 2026): the FTO's
+ * written advancement recommendation is already on file, so the CDO's
+ * save IS the verification. Saving signs as the CDO:
  * it closes the phase, opens the next, files the PDF to the employee's
  * documents, logs a clinical event, and — when the FTO changes for the
  * final evaluation — sends the trainee their Evaluation of FTO.
@@ -177,11 +178,6 @@ const nextFtoName = computed(() => {
   return ftoOptions.value.find((o) => o.userId === nextFtoPick.value)?.name ?? ''
 })
 
-/* ── Signatures ─────────────────────────────────────────────────────── */
-
-const empSig = ref<string | null>(null)
-const ftoSig = ref<string | null>(null)
-
 /* ── Save ───────────────────────────────────────────────────────────── */
 
 const busy = ref(false)
@@ -197,7 +193,6 @@ const blockers = computed<string[]>(() => {
     if (!nextStartDate.value) out.push(`Set the ${next.value?.label ?? 'next phase'} start date.`)
     if (!nextFtoName.value) out.push('Pick the next phase’s FTO.')
   }
-  if (!empSig.value) out.push('Employee signature required (sign on this device).')
   return out
 })
 
@@ -265,8 +260,6 @@ async function save() {
         next_fto_name: isFinalClose.value ? null : nextFtoName.value || null,
         certs: certsSnapshot,
         waiver_id: waiverId,
-        employee_signature: empSig.value,
-        fto_signature: ftoSig.value,
         cdo_user_id: me,
         note: note.value.trim() || null,
       })
@@ -338,8 +331,6 @@ async function save() {
         nextStartDate: isFinalClose.value ? null : nextStartDate.value,
         nextFtoName: isFinalClose.value ? null : nextFtoName.value || null,
         note: note.value,
-        employeeSignature: empSig.value,
-        ftoSignature: ftoSig.value,
         ftoName: closingFto,
         cdoName: auth.appUser?.fullName ?? 'Clinical Development Officer',
       })
@@ -469,20 +460,11 @@ async function save() {
             <input v-model="note" type="text" maxlength="300" placeholder="anything the record should carry" />
           </label>
 
-          <div class="ad__sect">Signatures</div>
-          <div class="ad__sig">
-            <div class="ad__sig-l">Employee — {{ person.fullName }} · sign on this device</div>
-            <SignaturePad :height="90" @change="(d: string) => (empSig = d)" />
-          </div>
-          <div class="ad__sig">
-            <div class="ad__sig-l">
-              Field Training Officer — {{ cur.ftoName ?? person.record.ftoName ?? 'FTO' }}
-              <span class="ad__hint">· optional here — collect on the printed copy if absent</span>
-            </div>
-            <SignaturePad :height="90" @change="(d: string) => (ftoSig = d)" />
-          </div>
+          <div class="ad__sect">Verification</div>
           <p class="ad__note">
-            Your save signs as CDO. The finished record files to the employee's documents as a PDF;
+            No employee or FTO signature is collected — the FTO's written advancement
+            recommendation is already on file with this record, and your save is the
+            verification. Your save signs as CDO. The finished record files to the employee's documents as a PDF;
             the phase closes{{ isFinalClose ? '' : ' and ' + (next?.label ?? 'the next phase') + ' opens on its start date' }}.
             <template v-if="nextIsFinal">An FTO change also sends the trainee their <b>Evaluation of FTO</b> — it files to Clinical, never to the FTO.</template>
           </p>
@@ -503,7 +485,7 @@ async function save() {
           :disabled="busy || blockers.length > 0"
           @click="save"
         >
-          {{ busy ? 'Filing…' : 'Sign as CDO & advance' }}
+          {{ busy ? 'Filing…' : 'Verify as CDO & advance' }}
         </button>
         <button type="button" class="ad__lnk ad__lnk--mut" @click="emit('close')">Cancel</button>
       </div>

@@ -58,8 +58,6 @@ export interface AdvancementPdfInput {
   nextStartDate: string | null
   nextFtoName: string | null
   note: string
-  employeeSignature: string | null
-  ftoSignature: string | null
   ftoName: string | null
   cdoName: string
 }
@@ -233,60 +231,51 @@ export async function generateAdvancementRecordPdf(input: AdvancementPdfInput): 
     y += lines.length * 12 + 8
   }
 
-  /* ── Signatures ──────────────────────────────────────────────────── */
-  sectionRule('Signatures')
+  /* ── Verification ────────────────────────────────────────────────── */
+  /* Program update (Dec 2026): the FTO's written advancement
+     recommendation is already on file with this record, so the record
+     carries no employee or FTO signature — the CDO's electronic save
+     IS the verification. */
+  sectionRule('Verification')
   const sigW = (CONTENT_W - 40) / 3
   const SIG_H = 46
   ensureSpace(SIG_H + 46)
   const sigTop = y + 2
 
-  function sigBlock(x: number, img: string | null, name: string, role: string, extra?: string) {
-    if (img) {
-      try {
-        doc.addImage(img, 'PNG', x, sigTop, sigW, SIG_H, undefined, 'FAST')
-      } catch {
-        /* a malformed data URL shouldn't kill the record */
-      }
-    } else if (extra) {
-      doc.setFont('helvetica', 'italic')
-      doc.setFontSize(7.5)
-      doc.setTextColor(...MUTED)
-      doc.text(pdfSafe(extra), x, sigTop + SIG_H - 6)
-    }
-    doc.setDrawColor(...INK)
-    doc.setLineWidth(0.7)
-    doc.line(x, sigTop + SIG_H + 4, x + sigW, sigTop + SIG_H + 4)
-    doc.setFont('helvetica', 'bold')
-    doc.setFontSize(8.5)
-    doc.setTextColor(...BLACK)
-    doc.text(pdfSafe(name), x, sigTop + SIG_H + 15)
-    doc.setFont('helvetica', 'normal')
-    doc.setFontSize(7.5)
-    doc.setTextColor(...INK_SOFT)
-    doc.text(pdfSafe(role), x, sigTop + SIG_H + 25)
-  }
-
-  sigBlock(
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(8.5)
+  doc.setTextColor(...INK_SOFT)
+  doc.text(
+    doc.splitTextToSize(
+      pdfSafe(
+        `Advancement verified by the Clinical Development Officer. The Field Training Officer's ` +
+          `written advancement recommendation${input.ftoName ? ` (FTO of record: ${input.ftoName})` : ''} ` +
+          `is on file with this record; no employee or FTO signature is required.`,
+      ),
+      CONTENT_W - sigW - 40,
+    ),
     MARGIN,
-    input.employeeSignature,
-    input.traineeName,
-    'Employee — acknowledgement',
-    'signature to be collected on the printed copy',
+    sigTop + 10,
+    { lineHeightFactor: 1.35 },
   )
-  sigBlock(
-    MARGIN + sigW + 20,
-    input.ftoSignature,
-    input.ftoName ?? 'Field Training Officer',
-    'Field Training Officer',
-    'signature to be collected on the printed copy',
-  )
+
   /* CDO signs electronically by saving the record. */
   const cx = MARGIN + (sigW + 20) * 2
   doc.setFont('helvetica', 'italic')
   doc.setFontSize(10)
   doc.setTextColor(...INK)
   doc.text(pdfSafe(input.cdoName), cx, sigTop + SIG_H - 8)
-  sigBlock(cx, null, input.cdoName, 'Clinical Development Officer', undefined)
+  doc.setDrawColor(...INK)
+  doc.setLineWidth(0.7)
+  doc.line(cx, sigTop + SIG_H + 4, cx + sigW, sigTop + SIG_H + 4)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(8.5)
+  doc.setTextColor(...BLACK)
+  doc.text(pdfSafe(input.cdoName), cx, sigTop + SIG_H + 15)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(7.5)
+  doc.setTextColor(...INK_SOFT)
+  doc.text(pdfSafe('Clinical Development Officer'), cx, sigTop + SIG_H + 25)
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(7)
   doc.setTextColor(...MUTED)
