@@ -191,6 +191,19 @@ const quickview = ref<PipelinePerson | null>(null)
 
 /* Test scheduling modal (Justin, 2026-12-08). */
 const scheduleFor = ref<PipelinePerson | null>(null)
+
+/* Stale schedule-credential pins — a manual pin that disagrees with
+   what the pipeline now derives (Justin, 2026-12-08). Fetched once;
+   the card shows an amber chip so a promotion masked by a pin is
+   visible the moment it happens. */
+const schedPinWarnings = ref<Record<string, { pinned: string; derived: string }>>({})
+onMounted(async () => {
+  const { data } = await supabase.rpc('sched_credential_mismatches')
+  const map: Record<string, { pinned: string; derived: string }> = {}
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  for (const r of (data ?? []) as any[]) map[r.user_id] = { pinned: r.pinned, derived: r.derived }
+  schedPinWarnings.value = map
+})
 function openQuickview(p: PipelinePerson, e: MouseEvent) {
   const t = e.target as HTMLElement
   /* Interactive regions keep their own behavior. */
@@ -785,6 +798,7 @@ async function review(r: FtepReport) {
           @recommend="startRecommendation(p)"
           @credential="router.push(`/clinical/people/${p.userId}`)"
           @schedule="scheduleFor = p"
+          :sched-pin-warning="schedPinWarnings[p.userId] ?? null"
         />
         <div
           v-else

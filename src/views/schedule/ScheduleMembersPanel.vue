@@ -238,6 +238,22 @@ async function changeCredential(userId: string, ev: Event) {
   if (e) err.value = e
 }
 
+/** A manual pin that now disagrees with the pipeline-derived ladder
+ *  credential — the silent staleness case (Justin, 2026-12-08). Only
+ *  fires when BOTH values are ladder credentials, so deliberate
+ *  designations (Chief, CDO, P4…) never warn. */
+const LADDER_RE = /^(EMT|AEMT|P1C|P1|P2|P3)(-FTO)?$/
+function pinMismatch(p: SchedPerson): boolean {
+  return (
+    p.credentialSource === 'manual' &&
+    !!p.credential &&
+    !!p.credentialAuto &&
+    p.credential !== p.credentialAuto &&
+    LADDER_RE.test(p.credential) &&
+    LADDER_RE.test(p.credentialAuto)
+  )
+}
+
 /** One-line provenance under the credential select. */
 function credSourceLine(p: SchedPerson): string {
   switch (p.credentialSource) {
@@ -333,6 +349,10 @@ function credSourceLine(p: SchedPerson): string {
                       <option v-for="c in INTERNAL_CREDENTIALS" :key="c" :value="c">{{ c }}</option>
                     </select>
                     <template v-else>{{ p.credential ?? '—' }}</template>
+                    <p v-if="pinMismatch(p)" class="mem__cred-warn">
+                      ⚠ Pinned <b>{{ p.credential }}</b> but the clinical pipeline now derives
+                      <b>{{ p.credentialAuto }}</b> — choose Auto to track it.
+                    </p>
                     <p class="mem__cred-src">{{ credSourceLine(p) }}</p>
                   </dd>
                 </div>
@@ -858,6 +878,17 @@ function credSourceLine(p: SchedPerson): string {
   opacity: 0.4;
 }
 
+.mem__cred-warn {
+  font-size: 0.74rem;
+  color: oklch(0.45 0.12 60);
+  background: oklch(0.975 0.03 85);
+  border: 1px solid oklch(0.85 0.08 85);
+  border-radius: 6px;
+  padding: 4px 8px;
+  margin: 0.3rem 0 0;
+  max-width: 280px;
+}
+.mem__cred-warn b { color: oklch(0.35 0.12 55); }
 .mem__cred-src {
   font-size: 0.72rem;
   color: var(--color-muted);

@@ -39,6 +39,9 @@ const props = defineProps<{
   person: PipelinePerson
   timeline: FtepTimeline | null
   canEdit: boolean
+  /** A stale manual schedule-credential pin masking the pipeline
+   *  derivation (Justin, 2026-12-08). */
+  schedPinWarning?: { pinned: string; derived: string } | null
 }>()
 
 const emit = defineEmits<{
@@ -501,6 +504,10 @@ const menuOpen = ref(false)
         <span v-else class="tc__name">{{ person.fullName }}</span>
         <span class="tc__sub">{{ person.record.certLevel }}<template v-if="person.record.ftoName"> · FTO {{ person.record.ftoName }}</template></span>
         <span v-if="person.record.trainingHold" class="tc__holdpill"><i></i>FTEP ON HOLD — development plan in progress</span>
+        <span v-if="schedPinWarning" class="tc__pinwarn">
+          ⚠ Schedule pinned {{ schedPinWarning.pinned }} — pipeline derives {{ schedPinWarning.derived }}.
+          Clear the pin in Schedule → Setup → Members.
+        </span>
         <span class="tc__trackline">
           <span class="tc__track">{{ timeline?.transition === 'P1_P2' ? (timeline.accelerated ? 'P1 → P2 · accelerated' : 'P1 → P2 · 6-month cap') : 'P1C → P1 · 90-day cap' }}</span>
           <span v-if="headDates" class="tc__dates">{{ headDates }}</span>
@@ -785,6 +792,13 @@ const menuOpen = ref(false)
   border-radius: 4px; padding: 2px 7px; margin-top: 3px;
 }
 .tc__holdpill i { width: 6px; height: 6px; border-radius: 50%; background: oklch(0.65 0.15 70); }
+.tc__pinwarn {
+  display: inline-flex; align-items: center; width: fit-content;
+  font-size: 10.5px; font-weight: 650; letter-spacing: 0.02em;
+  color: oklch(0.42 0.12 60); background: oklch(0.975 0.03 85);
+  border: 1px solid oklch(0.85 0.08 85);
+  border-radius: 4px; padding: 2px 7px; margin-top: 3px;
+}
 .tc__name--link {
   background: none; border: none; padding: 0; cursor: pointer;
   font-family: var(--font-sans); text-align: left; width: fit-content;
