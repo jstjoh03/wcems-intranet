@@ -15,6 +15,7 @@ import {
   MEGACODE_RHYTHMS,
   MEGACODE_SECTION3,
   MEGACODE_AUTOFAILS,
+  MEGACODE_MONITOR_SETUP,
   megacodeScore,
   type MegacodeChecks,
 } from '@/constants/megacodeScenarios'
@@ -243,6 +244,29 @@ async function save() {
           <p class="mr__p">{{ scenario.scoringNote }}</p>
           <div class="mr__sect">Prompts if stuck</div>
           <p class="mr__p">{{ scenario.prompts }}</p>
+
+          <!-- ResusMonitor driving table (Justin, 2026-12-08) -->
+          <div class="mr__sect">
+            Driving ResusMonitor
+            <a href="https://www.resusmonitor.com" target="_blank" rel="noopener" class="mr__ext">resusmonitor.com</a>
+          </div>
+          <ul class="mr__setup">
+            <li v-for="(s, i) in MEGACODE_MONITOR_SETUP" :key="i">{{ s }}</li>
+          </ul>
+          <div class="mr__tablewrap">
+            <table class="mr__vitals">
+              <thead>
+                <tr><th>Cue / when</th><th>Punch into ResusMonitor</th><th>What you're watching for</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="c in scenario.monitorCues" :key="c.cue">
+                  <td class="mr__vl">{{ c.cue }}</td>
+                  <td>{{ c.set }}</td>
+                  <td>{{ c.watch }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </template>
     </div>
@@ -414,6 +438,9 @@ async function save() {
 }
 .mr__p { font-size: 12px; line-height: 1.55; color: var(--color-ink-soft); margin: 4px 0; }
 .mr__p b { color: var(--color-ink); }
+.mr__ext { font-size: 10.5px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--color-brand-600); }
+.mr__setup { font-size: 11.5px; line-height: 1.5; color: var(--color-ink-soft); margin: 2px 0 6px; padding-left: 18px; }
+.mr__setup li { margin-bottom: 3px; }
 .mr__trigger {
   font-size: 12px; line-height: 1.5; font-weight: 650; color: oklch(0.45 0.12 50);
   background: oklch(0.985 0.015 60); border: 1px solid oklch(0.87 0.06 60);

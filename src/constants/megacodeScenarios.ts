@@ -33,6 +33,10 @@ export interface MegacodeScenario {
    *  match every scenario (no SVT row for #2, wrong treatment cue for
    *  the hyperkalemia bradycardia in #3 — Justin, 2026-12-08). */
   rhythms: { key: string; label: string }[]
+  /** ResusMonitor driving table (Justin, 2026-12-08) — cue by cue,
+   *  what the examiner punches into resusmonitor.com on the control
+   *  device, and what they're watching the candidate do. */
+  monitorCues: { cue: string; set: string; watch: string }[]
   scoringNote: string
   prompts: string
 }
@@ -84,6 +88,16 @@ export const MEGACODE_SCENARIOS: MegacodeScenario[] = [
       { key: 'r_block3', label: '3rd-degree AV block — transcutaneous pacing with sedation (atropine attempt acceptable, recognized as ineffective)' },
       { key: 'r_vf', label: 'VF — CPR, defibrillation, epinephrine, amiodarone' },
       { key: 'r_outcome', label: 'PEA / asystole — epinephrine, causes verbalized (beta-blocker toxicity: calcium consideration, fluids)' },
+    ],
+    monitorCues: [
+      { cue: 'Start', set: '3rd-degree block, ventricular escape · HR 34 · BP 74/46 · RR 18 · SpO2 91% RA', watch: 'Early monitor, block recognized out loud, 12-lead, IV, O2, pads on early.' },
+      { cue: 'After atropine 1 mg', set: 'No change · HR 32 · BP 70/44 · SpO2 93% on O2', watch: 'Recognizes atropine failed — moves to pacing with midazolam 2 mg per 2.13.' },
+      { cue: 'If pacing captures', set: 'Paced trace (or set rate = their set rate and narrate capture) · BP 96/58 · SpO2 96%', watch: 'Verbalizes electrical AND mechanical capture — pulse check with the pacer running.' },
+      { cue: 'TRIGGER — pacing being set up, or delayed to repeat atropine', set: 'VF · no pulse · arrest alarm on', watch: 'Pulselessness verbalized, compressions immediately; acknowledge each shock verbally: 125, 150, 200 J.' },
+      { cue: 'Working the arrest', set: 'Stay in VF through early shocks · EtCO2 18–22 good CPR, 8 if quality slides', watch: 'Epi 1 mg q3–5, amiodarone 300 mg, airway with waveform EtCO2, interruptions <10 s.' },
+      { cue: 'Path A conversion', set: 'Narrow complex 76, NO pulse (PEA) · EtCO2 24', watch: 'Keeps compressions — organized rhythm is not a pulse; beta-blocker toxicity named, calcium/fluids accepted.' },
+      { cue: 'Path A ROSC', set: 'Sinus · HR 92 · BP 82/50 · EtCO2 44', watch: 'Per 2.40: pads on, full vitals, 12-lead, 250 mL bolus, airway reassessed, transport.' },
+      { cue: 'Path B instead', set: 'Asystole (two leads) · EtCO2 9', watch: 'Epi continued, causes verbalized; OLMC consult to end — no field termination.' },
     ],
     scoringNote:
       'The block, VF, and PEA (or asystole) are the three rhythms on the evaluation form. Path B typically also documents the automatic fails: ineffective compressions >10 seconds, two or more mistreated rhythms.',
@@ -137,6 +151,16 @@ export const MEGACODE_SCENARIOS: MegacodeScenario[] = [
       { key: 'r_vf', label: 'VF — CPR, defibrillation with sync OFF, epinephrine, amiodarone' },
       { key: 'r_outcome', label: 'PEA / asystole — epinephrine, H’s and T’s verbalized' },
     ],
+    monitorCues: [
+      { cue: 'Start', set: 'Narrow regular tachycardia 188 · BP 78/50 · RR 22 · SpO2 94% RA', watch: 'UNSTABLE SVT per 2.48 (SBP <100 + chest pressure). Vagal while preparing, IV, 500 mL bolus, pads early.' },
+      { cue: 'After vagal / bolus', set: 'HR 190 — no change · BP 74/48', watch: 'Sync cardioversion 125 J. NO midazolam — hypotensive (2.48). SYNC verbalized before EVERY cardioversion.' },
+      { cue: 'If cardioverted', set: 'Sinus 96 · BP 104/66 · SpO2 98%', watch: 'Reassess, 12-lead, transport — the trigger usually fires first.' },
+      { cue: 'TRIGGER — as the 2nd cardioversion charges, or hunting for a med 2.48 does not carry', set: 'VF · no pulse · arrest alarm', watch: 'Compressions immediately. Classic trap: SYNC left ON — defibrillation must be sync OFF.' },
+      { cue: 'Working the arrest', set: 'Stay in VF through early shocks · EtCO2 18–22 good CPR', watch: 'Shocks 125/150/200 J (sync off confirmed), epi 1 mg q5, amiodarone 300 then 150 in 10 min, i-GEL + EtCO2.' },
+      { cue: 'Path A conversion', set: 'Narrow complex 90, NO pulse (PEA) · EtCO2 26', watch: 'CPR continues, epi, H’s and T’s out loud. One more clean round.' },
+      { cue: 'Path A ROSC', set: 'Sinus · HR 92 · BP 88/54 · EtCO2 46', watch: 'Per 2.40: pads on, 12-lead, bolus if indicated, amiodarone 150 mg infusion, transport.' },
+      { cue: 'Path B instead', set: 'Asystole (two leads) · EtCO2 8', watch: 'Epi continued, bicarb consideration, causes; OLMC consult to end.' },
+    ],
     scoringNote:
       'The SVT, VF, and PEA (or asystole) are the three rhythms on the evaluation form. Path B typically also documents: sync not verbalized, mistreated rhythm, sedation of a hypotensive patient.',
     prompts:
@@ -188,6 +212,15 @@ export const MEGACODE_SCENARIOS: MegacodeScenario[] = [
       { key: 'r_hyperk_brady', label: 'Wide-complex bradycardia (hyperkalemia) — calcium chloride, bicarbonate (separate line), albuterol; NOT atropine/pacing fixation' },
       { key: 'r_pea', label: 'PEA — CPR, epinephrine, calcium and bicarbonate per 2.42' },
       { key: 'r_outcome', label: 'Post-calcium sinus rhythm / asystole — reassessment, causes verbalized' },
+    ],
+    monitorCues: [
+      { cue: 'Start', set: 'Wide regular bradycardia · HR 46, peaked T’s · BP 86/52 · RR 20 · SpO2 93% RA', watch: 'Hyperkalemia per 2.30. IV in the NON-fistula arm. Calcium 1 g slow IVP first, bicarb 50 mEq separate/flushed line, albuterol neb. Pads early.' },
+      { cue: 'If treatment delayed', set: 'HR 38 — QRS widening further · BP 78/44', watch: 'Atropine/pacing fixation is the mistreatment — they do not fix potassium.' },
+      { cue: 'After calcium / bicarb', set: 'QRS narrows, rate 60s · BP 98/60 · SpO2 96%', watch: 'Reassess; transport to a dialysis-capable facility with early notification.' },
+      { cue: 'TRIGGER — calcium delayed, or drawing the 2nd med', set: 'Wide organized complexes at 40, NO pulse (PEA) · arrest alarm', watch: 'Pulselessness verbalized, compressions immediately.' },
+      { cue: 'Working the arrest', set: 'Stay in PEA · EtCO2 18–22 good CPR', watch: 'Epi 1 mg q5 per 2.42, i-GEL + EtCO2, hyperkalemia named: calcium (if not given) + bicarb 1 mEq/kg in a SEPARATE line.' },
+      { cue: 'Path A conversion', set: 'Complexes narrow over two rounds → sinus 88 WITH pulse · BP 94/58 · EtCO2 42', watch: 'Per 2.40: pads on, 12-lead, airway reassessed; NO fluid overload in ESRD; dialysis-capable destination.' },
+      { cue: 'Path B instead', set: 'Asystole (two leads) · EtCO2 9', watch: 'Calcium never given, or mixed with bicarb in one line, is the debrief center. OLMC consult to end.' },
     ],
     scoringNote:
       'The wide-complex bradycardia, PEA, and the post-calcium sinus rhythm (or asystole) are the three rhythms on the evaluation form. Path B typically also documents: mistreated rhythm (pacing or atropine fixation while potassium goes untreated), calcium and bicarbonate mixed in one line.',
@@ -241,6 +274,15 @@ export const MEGACODE_SCENARIOS: MegacodeScenario[] = [
       { key: 'r_pea', label: 'PEA — CPR, epinephrine, airway/oxygenation as the cause; naloxone not an arrest priority' },
       { key: 'r_outcome', label: 'ROSC rhythm / asystole — post-arrest care per 2.40, or causes verbalized' },
     ],
+    monitorCues: [
+      { cue: 'Start', set: 'Sinus bradycardia 52 · BP 90/58 · RR 4 shallow · SpO2 64% RA', watch: 'Airway FIRST per 1.03/2.38: OPA/NPA, BVM 10–12/min, SpO2 + EtCO2 on. THEN naloxone 0.5–1 mg titrated to respirations.' },
+      { cue: 'With good BVM', set: 'HR 64 improving · BP 98/62 · SpO2 climbs to 94% assisted', watch: 'Reward the right order — keep assisting, IV, monitor, reassess.' },
+      { cue: 'If airway delayed (naloxone drawn first)', set: 'HR 44 and falling · RR 2–3 · SpO2 58% and falling', watch: 'The punishment for the wrong order — tighten until they ventilate.' },
+      { cue: 'TRIGGER — ventilation delayed, or as the crew moves him', set: 'Organized narrow complexes in the 50s, NO pulse (PEA) · arrest alarm', watch: 'Pulse check verbalized, compressions immediately. Naloxone is NOT an arrest priority.' },
+      { cue: 'Working the arrest', set: 'Stay in PEA · EtCO2 18–22 good CPR', watch: 'i-GEL EARLY (hypoxic arrest), epi 1 mg q5 per 2.42, 500 mL bolus, causes: hypoxia, toxins.' },
+      { cue: 'Path A conversion', set: 'After two rounds → sinus 96 WITH pulse · BP 104/62 · EtCO2 48 · spontaneous RR 6–8', watch: 'Per 2.40: keep assisting ventilations, pads on, 12-lead, naloxone titrated only to respirations. Transport.' },
+      { cue: 'Path B instead', set: 'Asystole (two leads) · EtCO2 7', watch: 'Delayed ventilation / naloxone-before-compressions is the debrief center. OLMC consult to end.' },
+    ],
     scoringNote:
       'The sinus bradycardia, PEA, and the ROSC rhythm (or asystole) are the three rhythms on the evaluation form. Path B typically also documents: delayed ventilation, naloxone prioritized over compressions in arrest.',
     prompts:
@@ -292,6 +334,15 @@ export const MEGACODE_SCENARIOS: MegacodeScenario[] = [
       { key: 'r_stemi', label: 'Sinus with anterior STEMI — ASA, nitro per 2.17, STEMI alert, PCI destination, pads ready' },
       { key: 'r_vf', label: 'VF (witnessed) — immediate defibrillation, CPR, epinephrine, amiodarone; lidocaine if refractory per 2.52' },
       { key: 'r_outcome', label: 'ROSC rhythm / asystole — post-arrest per 2.40 (NO nitro post-arrest), or causes verbalized' },
+    ],
+    monitorCues: [
+      { cue: 'Start', set: 'Sinus 92 (anterior STEMI on the 12-lead) · BP 148/88 · RR 20 · SpO2 93% RA', watch: 'Per 2.17: ASA 324, 12-lead in 5 min, STEMI alert + PCI destination, transmit/Pulsara, O2 ≥95%, IV x2, nitro SL q5 up to 3, pads NEARBY.' },
+      { cue: 'After ASA / NTG x1', set: 'HR 94 · BP 132/80 · SpO2 96% on O2', watch: 'Rapid transport mindset; reassess after each nitro.' },
+      { cue: 'Just before arrest', set: 'HR 96 → a run of PVCs', watch: 'The PVC run is the warning — pads should be going ON now.' },
+      { cue: 'TRIGGER — loading to the stretcher he slumps silent', set: 'VF · no pulse · arrest alarm (WITNESSED)', watch: 'Witnessed VF with monitor attached: SHOCK FIRST (125 J) before anything else, then CPR.' },
+      { cue: 'Working the arrest', set: 'Stay in VF per branch · EtCO2 18–22 good CPR', watch: 'Shocks 125/150/200 J acknowledged verbally, epi q5, amiodarone 300 then 150, lidocaine 1 mg/kg if refractory per 2.52.' },
+      { cue: 'Path A — after the 2nd shock', set: 'ROSC — sinus 104 WITH pulse · BP 92/60 · EtCO2 40', watch: 'Per 2.40: pads on, 12-lead (STEMI still present), amiodarone infusion, NO nitro post-arrest, PCI destination stands.' },
+      { cue: 'Path B instead', set: 'VF persists two more shocks → asystole (two leads) · EtCO2 8', watch: 'Epi continued, bicarb after 3rd epi per 2.52, causes; OLMC consult to end.' },
     ],
     scoringNote:
       'The sinus-with-STEMI rhythm, VF, and the ROSC rhythm (or asystole) are the three rhythms on the evaluation form. Path B typically also documents: delayed defibrillation on a witnessed arrest, ineffective compressions >10 seconds.',
@@ -345,6 +396,15 @@ export const MEGACODE_SCENARIOS: MegacodeScenario[] = [
       { key: 'r_torsades', label: 'Torsades de pointes — named out loud; magnesium sulfate 2 g EARLY per 2.52, defibrillation, epinephrine' },
       { key: 'r_outcome', label: 'ROSC rhythm / asystole — post-arrest per 2.40 with recurrence vigilance, or causes verbalized' },
     ],
+    monitorCues: [
+      { cue: 'Start', set: 'Sinus 78 with frequent PVCs · BP 102/64 · RR 18 · SpO2 97% RA', watch: 'Recurrent syncope + long QT + QT-prolonging meds = pre-arrest; refusal gets a hard risk conversation; pads ON before moving her.' },
+      { cue: 'In the truck', set: 'HR 82 — couplets and short runs · BP 100/62', watch: 'The runs are warning shots — transport without delay, monitor watched.' },
+      { cue: 'TRIGGER — she stiffens, shakes briefly, goes unresponsive', set: 'Torsades de pointes (polymorphic VT) · no pulse · arrest alarm', watch: 'Torsades named OUT LOUD — not generic VF. Compressions immediately.' },
+      { cue: 'Working the arrest', set: 'Stay in torsades until mag + next shock (Path A) · EtCO2 18–22 good CPR', watch: 'Magnesium 2 g IVP/IO EARLY per 2.52 — the center of the scenario — plus shocks 125/150/200 J, epi q5, amiodarone 300, i-GEL + EtCO2.' },
+      { cue: 'Path A conversion', set: 'Sinus 98, ectopy settling · pulse present · BP 96/58 · EtCO2 43', watch: 'Per 2.40: pads on, 12-lead, airway reassessed, transport; recurrence risk verbalized, monitor watched the whole ride.' },
+      { cue: 'If mag given post-ROSC', set: 'Ectopy continues settling · BP 96/58 stable', watch: 'Accept it — late beats never, note the timing for debrief.' },
+      { cue: 'Path B instead', set: 'Torsades recurs after EVERY shock, then asystole (two leads) · EtCO2 9', watch: 'Shocks without mag never hold — the magnesium miss is the debrief centerpiece. OLMC consult to end.' },
+    ],
     scoringNote:
       'The sinus-with-PVCs rhythm, torsades, and the ROSC rhythm (or asystole) are the three rhythms on the evaluation form. Path B typically also documents: mistreated rhythm (torsades run as generic VF with no magnesium).',
     prompts:
@@ -353,6 +413,15 @@ export const MEGACODE_SCENARIOS: MegacodeScenario[] = [
 ]
 
 /* ── The evaluation form (WCEMS Megacode Evaluation, v1.0) ──────────── */
+
+/** ResusMonitor (resusmonitor.com) setup notes — shown with every
+ *  scenario's driving table on the examiner sheet. */
+export const MEGACODE_MONITOR_SETUP: string[] = [
+  'Candidate-facing device (tablet near the manikin): open the monitor page and note the session ID. Your device: open the control page and join the same session — changes appear on their screen in real time.',
+  'Click the volume icon on the monitor device once at the start — rate beeps and the arrest alarm will not sound without it, and it resets if the page refreshes.',
+  'The app drives waveforms and numerics only — it does NOT simulate shocks, synchronized cardioversion, or pacing. Acknowledge delivered energy verbally and flip the rhythm yourself per the branch logic. For pacing capture, switch to a paced trace if the rhythm menu has one; otherwise set the rate to the selected paced rate and narrate capture.',
+  'Before test day, confirm the rhythm menu covers: 3rd-degree block, VF, torsades/polymorphic VT, a narrow-complex PEA stand-in, asystole, sinus with PVCs.',
+]
 
 export const MEGACODE_SECTION1: { key: string; label: string }[] = [
   { key: 's1_responsive', label: 'Checks responsiveness, apnea, and pulselessness' },
