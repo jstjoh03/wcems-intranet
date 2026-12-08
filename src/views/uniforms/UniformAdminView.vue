@@ -344,6 +344,18 @@ async function applyTx(accountId: string, amount: number, type: 'debit' | 'credi
   return !error
 }
 
+/** What this item would deduct at the typed price (half with the jacket
+ *  benefit), or null while the price box is empty/invalid. Drives the
+ *  before→after balance preview and the negative-balance stop. */
+function orderDeduct(o: AdminOrder, i: UniformOrderItem): number | null {
+  const edit = itemEdits[i.id]
+  if (!edit) return null
+  const price = parseFloat(edit.final_price)
+  if (!Number.isFinite(price) || price <= 0) return null
+  const useBenefit = !!(edit.jacket_benefit && i.is_jacket && !o.account?.jacket_benefit_used_at)
+  return useBenefit ? Math.round((price / 2) * 100) / 100 : price
+}
+
 async function markOrdered(o: AdminOrder, i: UniformOrderItem) {
   const edit = itemEdits[i.id]
   const price = parseFloat(edit.final_price)
@@ -355,6 +367,18 @@ async function markOrdered(o: AdminOrder, i: UniformOrderItem) {
   try {
     const useBenefit = !!(edit.jacket_benefit && i.is_jacket && !o.account?.jacket_benefit_used_at)
     const deduct = useBenefit ? Math.round((price / 2) * 100) / 100 : price
+    /* Allowances can't go negative (Justin, 2026-12-08) — the DB RPC
+       refuses too; this stop keeps the item from getting half-saved. */
+    const before = Number(o.account?.current_balance ?? 0)
+    if (o.account && before - deduct < 0) {
+      window.alert(
+        `Not enough allowance — ${o.account.name} has $${fmtMoney(before)} and this would deduct ` +
+          `$${fmtMoney(deduct)} (balance would land at -$${fmtMoney(deduct - before)}). ` +
+          `Balances can't go negative: deny the item, or adjust the balance first on the Employees tab.`,
+      )
+      savingItem.value = null
+      return
+    }
     if (!auth.usingDevStub) {
       const { error } = await supabase
         .from('uniform_order_items')
@@ -448,6 +472,16 @@ async function approveReimb(o: AdminOrder) {
   savingOrder.value = o.id
   try {
     const total = reimbTotal(o)
+    const before = Number(o.account?.current_balance ?? 0)
+    if (o.account && before - total < 0) {
+      window.alert(
+        `Not enough allowance — ${o.account.name} has $${fmtMoney(before)} and this reimbursement is ` +
+          `$${fmtMoney(total)} (balance would land at -$${fmtMoney(total - before)}). ` +
+          `Balances can't go negative: deny it, or adjust the balance first on the Employees tab.`,
+      )
+      savingOrder.value = null
+      return
+    }
     if (!auth.usingDevStub) {
       const { error } = await supabase.from('uniform_orders').update({ status: 'approved', balance_deducted: true }).eq('id', o.id)
       if (error) throw error
@@ -756,6 +790,13 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
                       <label v-if="i.is_jacket && !o.account?.jacket_benefit_used_at && i.status === 'pending'" class="uad__benefit">
                         <input v-model="itemEdits[i.id].jacket_benefit" type="checkbox" /> first jacket — half company-paid
                       </label>
+                      <span
+                        v-if="i.status === 'pending' && o.account && orderDeduct(o, i) != null"
+                        class="uad__after"
+                        :class="{ 'uad__after--neg': Number(o.account.current_balance) - orderDeduct(o, i)! < 0 }"
+                      >
+                        Balance ${{ fmtMoney(o.account.current_balance) }} → ${{ fmtMoney(Number(o.account.current_balance) - orderDeduct(o, i)!) }}{{ Number(o.account.current_balance) - orderDeduct(o, i)! < 0 ? ' — would go negative' : '' }}
+                      </span>
                     </template>
                     <span v-else-if="i.final_price != null" class="uad__price-final">${{ fmtMoney(i.final_price) }}</span>
                   </div>
@@ -791,6 +832,14 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
                     </div>
                     <div class="uad__reimb-row uad__reimb-row--total">
                       <span>Total</span><b>${{ fmtMoney(reimbTotal(o)) }}</b>
+                    </div>
+                    <div v-if="o.status === 'pending' && o.account" class="uad__reimb-row">
+                      <span
+                        class="uad__after"
+                        :class="{ 'uad__after--neg': Number(o.account.current_balance) - reimbTotal(o) < 0 }"
+                      >
+                        Balance ${{ fmtMoney(o.account.current_balance) }} → ${{ fmtMoney(Number(o.account.current_balance) - reimbTotal(o)) }}{{ Number(o.account.current_balance) - reimbTotal(o) < 0 ? ' — would go negative' : '' }}
+                      </span>
                     </div>
                     <p v-if="o.denial_reason" class="uad__stamp uad__stamp--deny">{{ o.denial_reason }}</p>
                     <p v-if="o.status === 'issued'" class="uad__stamp">
@@ -1080,4 +1129,6 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
 .uad__emp-balance--low { color: #8a2b2b; }
 .uad__emp-allow { font-size: 11px; color: var(--color-muted); }
 .uad__emp-actions { display: flex; gap: 6px; }
+.uad__after { font-size: 10.5px; font-weight: 650; color: var(--color-muted); }
+.uad__after--neg { color: #8a2b2b; font-weight: 750; }
 </style>
