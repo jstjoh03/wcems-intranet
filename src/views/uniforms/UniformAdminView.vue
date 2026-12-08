@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, reactive, onMounted } from 'vue'
 import { RouterLink } from 'vue-router'
-import { ChevronDown, ExternalLink, Plus } from 'lucide-vue-next'
+import { ChevronDown, ExternalLink, Plus, X } from 'lucide-vue-next'
 import { supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/auth'
 import {
@@ -591,6 +591,91 @@ async function toggleAccountActive(a: UniformAccount) {
   a.active = !a.active
 }
 
+/* ── Per-employee history (Justin, 2026-12-08): every order and
+   reimbursement for one account, any year, plus the ledger. ─────── */
+interface LedgerRow { id: string; created_at: string; amount: number; type: string; note: string | null }
+const historyAccount = ref<UniformAccount | null>(null)
+const historyLedger = ref<LedgerRow[]>([])
+const historyLedgerLoading = ref(false)
+const historyOrders = computed(() =>
+  historyAccount.value
+    ? orders.value
+        .filter((o) => o.account_id === historyAccount.value!.id)
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    : [],
+)
+async function openHistory(a: UniformAccount) {
+  historyAccount.value = a
+  historyLedger.value = []
+  if (auth.usingDevStub) return
+  historyLedgerLoading.value = true
+  const { data } = await supabase
+    .from('uniform_allowance_transactions')
+    .select('id, created_at, amount, type, note')
+    .eq('account_id', a.id)
+    .order('created_at', { ascending: false })
+    .limit(200)
+  historyLedger.value = (data ?? []) as LedgerRow[]
+  historyLedgerLoading.value = false
+}
+function orderTotal(o: AdminOrder): number {
+  return o.type === 'reimbursement' ? reimbTotal(o) : confirmedTotal(o)
+}
+
+/* ── Reopen a reimbursement closed incorrectly (Justin, 2026-12-08):
+   issued → approved (payment un-recorded, deduction stays);
+   approved → pending (deduction reversed on the ledger);
+   denied → pending. Prior allowance years stay closed. ──────────── */
+async function reopenReimb(o: AdminOrder) {
+  if (o.type !== 'reimbursement') return
+  if (new Date(o.created_at).getFullYear() < currentYear) {
+    window.alert('This reimbursement belongs to a prior allowance year — archived records stay closed.')
+    return
+  }
+  if (o.status === 'issued') {
+    if (!window.confirm('Reopen this payment? It goes back to "approved" — the balance deduction stays, and you can mark it paid again (or reopen once more to reverse the deduction).')) return
+    const patch = { status: 'approved', reimbursement_issued_at: null, reimbursement_issued_by: null, reimbursement_method: null }
+    if (!auth.usingDevStub) {
+      const { error } = await supabase.from('uniform_orders').update(patch).eq('id', o.id)
+      if (error) { window.alert('Reopen failed — reload and retry.'); return }
+    }
+    Object.assign(o, patch)
+    return
+  }
+  if (o.status === 'approved') {
+    const total = reimbTotal(o)
+    if (!window.confirm(`Reopen to "pending"? The $${fmtMoney(total)} deduction is reversed on the ledger and the request goes back for review.`)) return
+    try {
+      if (!auth.usingDevStub) {
+        if (!(await applyTx(o.account_id, total, 'credit', 'Reimbursement reopened — deduction reversed', o.id))) throw new Error('tx failed')
+        const { error } = await supabase.from('uniform_orders').update({ status: 'pending', balance_deducted: false }).eq('id', o.id)
+        if (error) throw error
+        await supabase.from('uniform_order_items').update({ status: 'pending' }).eq('order_id', o.id)
+      }
+      o.status = 'pending'
+      o.balance_deducted = false
+      for (const i of o.uniform_order_items) i.status = 'pending'
+      if (o.account) o.account.current_balance = Number(o.account.current_balance) + total
+      const acct = accounts.value.find((a) => a.id === o.account_id)
+      if (acct) acct.current_balance = Number(acct.current_balance) + total
+    } catch {
+      window.alert('Reopen failed — reload and check the ledger before retrying.')
+    }
+    return
+  }
+  if (o.status === 'denied') {
+    if (!window.confirm('Reopen this denied reimbursement? It goes back to "pending" for review.')) return
+    if (!auth.usingDevStub) {
+      const { error } = await supabase.from('uniform_orders').update({ status: 'pending', denial_reason: null }).eq('id', o.id)
+      if (error) { window.alert('Reopen failed — reload and retry.'); return }
+      await supabase.from('uniform_order_items').update({ status: 'pending' }).eq('order_id', o.id)
+    }
+    o.status = 'pending'
+    o.denial_reason = null
+    for (const i of o.uniform_order_items) i.status = 'pending'
+  }
+}
+
 /* ── Approved items tab ───────────────────────────────────────────── */
 async function addApprovedItem() {
   const name = window.prompt('Item name:', '')
@@ -854,6 +939,7 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
                         <button type="button" class="uad__act uad__act--deny" @click="denyReimb(o)">Deny</button>
                       </template>
                       <button v-if="o.status === 'approved'" type="button" class="uad__act uad__act--primary uad__act--go" @click="markIssued(o)">Mark payment issued</button>
+                      <button v-if="['approved', 'issued', 'denied'].includes(o.status)" type="button" class="uad__act" @click="reopenReimb(o)">Reopen</button>
                       <button type="button" class="uad__act uad__act--deny" @click="deleteOrder(o)">Delete</button>
                     </div>
                   </div>
@@ -897,6 +983,7 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
               <span class="uad__emp-allow">of ${{ fmtMoney(a.annual_allowance) }}</span>
             </div>
             <div class="uad__emp-actions">
+              <button type="button" class="uad__act" @click="openHistory(a)">History</button>
               <button type="button" class="uad__act" @click="editAccount(a)">Adjust balance</button>
               <button type="button" class="uad__act" @click="toggleAccountActive(a)">{{ a.active ? 'Deactivate' : 'Activate' }}</button>
             </div>
@@ -955,6 +1042,54 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
         </div>
       </template>
     </template>
+
+    <!-- ── Per-employee history ──────────────────────────────────────── -->
+    <div v-if="historyAccount" class="uadh__scrim" @click.self="historyAccount = null">
+      <section class="uadh">
+        <header class="uadh__hd">
+          <div>
+            <div class="uadh__t">{{ historyAccount.name }}</div>
+            <div class="uadh__s">
+              ${{ fmtMoney(historyAccount.current_balance) }} of ${{ fmtMoney(historyAccount.annual_allowance) }} remaining
+            </div>
+          </div>
+          <button type="button" class="uadh__x" aria-label="Close" @click="historyAccount = null"><X :size="17" /></button>
+        </header>
+        <div class="uadh__bd">
+          <h3 class="uadh__sec">Orders &amp; reimbursements <span class="uadh__count">{{ historyOrders.length }}</span></h3>
+          <p v-if="historyOrders.length === 0" class="uad__empty">No orders on file.</p>
+          <div v-for="o in historyOrders" :key="o.id" class="uadh__row">
+            <span class="uad__type" :class="`uad__type--${o.type}`">{{ o.type === 'request' ? 'Galls' : 'Reimburse' }}</span>
+            <div class="uadh__row-info">
+              <span class="uadh__row-items">{{ o.uniform_order_items.map((i) => i.item_name).join(', ') || '—' }}</span>
+              <span class="uadh__row-date">
+                {{ fmtOrderDate(o.created_at) }}<template v-if="o.galls_order_no"> · Galls #{{ o.galls_order_no }}</template><template v-if="o.denial_reason"> · {{ o.denial_reason }}</template><template v-if="o.status === 'issued' && o.reimbursement_method"> · paid by {{ o.reimbursement_method }}</template>
+              </span>
+            </div>
+            <span class="uadh__row-amt">${{ fmtMoney(orderTotal(o)) }}</span>
+            <span class="uad__status uad__status--sm" :class="`uad__status--${o.status}`">{{ o.status }}</span>
+            <button
+              v-if="o.type === 'reimbursement' && ['approved', 'issued', 'denied'].includes(o.status)"
+              type="button"
+              class="uad__act"
+              @click="reopenReimb(o)"
+            >
+              Reopen
+            </button>
+          </div>
+          <h3 class="uadh__sec">Ledger</h3>
+          <p v-if="historyLedgerLoading" class="uad__empty">Loading…</p>
+          <p v-else-if="historyLedger.length === 0" class="uad__empty">No transactions recorded.</p>
+          <div v-for="t in historyLedger" :key="t.id" class="uadh__tx">
+            <span class="uadh__tx-note">{{ t.note || (t.type === 'credit' ? 'Credit' : 'Debit') }}</span>
+            <span class="uadh__tx-date">{{ fmtOrderDate(t.created_at) }}</span>
+            <span class="uadh__tx-amt" :class="{ 'uadh__tx-amt--credit': t.type === 'credit' }">
+              {{ t.type === 'credit' ? '+' : '−' }}${{ fmtMoney(t.amount) }}
+            </span>
+          </div>
+        </div>
+      </section>
+    </div>
   </div>
 </template>
 
@@ -1131,4 +1266,51 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
 .uad__emp-actions { display: flex; gap: 6px; }
 .uad__after { font-size: 10.5px; font-weight: 650; color: var(--color-muted); }
 .uad__after--neg { color: #8a2b2b; font-weight: 750; }
+
+/* ── Per-employee history modal ─────────────────────────────────── */
+.uadh__scrim {
+  position: fixed; inset: 0; z-index: 80;
+  background: oklch(0.2 0.03 260 / 0.45);
+  display: flex; align-items: center; justify-content: center; padding: 18px;
+}
+.uadh {
+  width: min(640px, 96vw); max-height: 86vh;
+  background: var(--color-surface); border-radius: 12px; overflow: hidden;
+  display: flex; flex-direction: column;
+  box-shadow: 0 18px 50px oklch(0.2 0.05 260 / 0.3);
+}
+.uadh__hd {
+  display: flex; align-items: flex-start; gap: 10px;
+  background: linear-gradient(180deg, var(--color-brand-800), var(--color-brand-950));
+  color: #fff; padding: 13px 18px;
+  border-bottom: 2px solid var(--color-accent-600, oklch(0.664 0.119 86.8));
+}
+.uadh__t { font-size: 17px; font-weight: 700; }
+.uadh__s { font-size: 11.5px; color: oklch(0.8 0.035 250); margin-top: 2px; }
+.uadh__x { margin-left: auto; background: none; border: 0; color: oklch(0.8 0.035 250); cursor: pointer; padding: 2px; }
+.uadh__x:hover { color: #fff; }
+.uadh__bd { padding: 12px 18px 18px; overflow: auto; }
+.uadh__sec {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 10.5px; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase;
+  color: var(--color-muted); margin: 14px 0 6px;
+}
+.uadh__sec::after { content: ''; flex: 1; height: 1px; background: var(--color-line); }
+.uadh__count { font-weight: 700; color: var(--color-ink-soft); }
+.uadh__row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 0; border-bottom: 1px solid var(--color-line-soft);
+}
+.uadh__row-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.uadh__row-items {
+  font-size: 12.5px; font-weight: 650; color: var(--color-ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.uadh__row-date { font-size: 11px; color: var(--color-muted); }
+.uadh__row-amt { font-size: 12.5px; font-weight: 700; color: var(--color-ink); white-space: nowrap; }
+.uadh__tx { display: flex; align-items: baseline; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--color-line-soft); }
+.uadh__tx-note { flex: 1; min-width: 0; font-size: 12px; color: var(--color-ink-soft); }
+.uadh__tx-date { font-size: 11px; color: var(--color-muted); white-space: nowrap; }
+.uadh__tx-amt { font-size: 12px; font-weight: 700; color: #8a2b2b; white-space: nowrap; }
+.uadh__tx-amt--credit { color: var(--color-success-600, #1d6b3c); }
 </style>
