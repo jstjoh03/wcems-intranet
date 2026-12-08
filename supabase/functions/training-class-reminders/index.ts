@@ -2,10 +2,16 @@
 //
 // Class reminder emails + public cancellation (Justin, 2026-12-08).
 //
-// Cron (daily 7:37am CT): emails every `registered` attendee of a class
-// happening in 3 days or 1 day, from education@wallercountyems.com via
-// Graph, with a tokenized cancel link. Each stage sends once per
-// registrant (reminder_3d_sent_at / reminder_1d_sent_at).
+// Cron (hourly at :37): three sends, each once per registrant —
+//   welcome  ACLS/PALS only, right after registration (precourse_sent_at):
+//            the AHA Precourse Self-Assessment is required and the
+//            certificate comes to class.
+//   7 days / 3 days before class (reminder_7d_sent_at /
+//            reminder_3d_sent_at), 8am-8pm CT only; ACLS/PALS reminders
+//            repeat the self-assessment block, HandTevy reminders say
+//            the precourse videos must be done before the session.
+// All from education@wallercountyems.com via Graph, with a tokenized
+// cancel link.
 //
 // Public side (NO login — registrants include non-employees):
 //   GET  ?att=<id>&t=<token>   → confirmation page (HTML)
@@ -18,7 +24,8 @@
 // an MCP redeploy can silently reset it.
 //
 // Preview: POST {"preview":"someone@...","sessionId":"SES-..."} (with
-// the secret) sends one sample reminder to that address only.
+// the secret) sends one sample reminder to that address only; add
+// {"kind":"welcome"} for the registration-time email.
 // Dry run:  POST {"dryRun":true} lists who would be emailed today.
 
 // @ts-expect-error resolved by Edge Runtime
@@ -107,6 +114,49 @@ function timeLine(s: SessionRow): string {
   return s.start_time || ''
 }
 
+/* ── Course-specific precourse requirements (Justin, 2026-12-08) ──── */
+
+function ahaKind(s: SessionRow): 'ACLS' | 'PALS' | null {
+  const n = courseName(s)
+  if (/^acls/i.test(n)) return 'ACLS'
+  if (/^pals/i.test(n)) return 'PALS'
+  return null
+}
+function isHandtevy(s: SessionRow): boolean {
+  return /handtevy/i.test(courseName(s))
+}
+
+/** Amber "before class" box dropped into welcome + reminder emails. */
+function precourseBlock(s: SessionRow): string {
+  const aha = ahaKind(s)
+  if (aha) {
+    return `
+      <div style="border:1px solid #e3cf9d;border-left:4px solid ${GOLD};background:#fbf7ec;border-radius:8px;padding:14px 18px;margin:0 0 20px;">
+        <div style="font-size:13px;font-weight:800;letter-spacing:0.06em;color:#7a5c14;">BEFORE CLASS — REQUIRED</div>
+        <p style="margin:8px 0 0;font-size:13.5px;color:#4a4334;line-height:1.6;">
+          Complete the AHA <b>${aha} Precourse Self-Assessment</b> before class:
+        </p>
+        <ol style="margin:8px 0 0;padding-left:20px;font-size:13.5px;color:#4a4334;line-height:1.7;">
+          <li>Go to <a href="https://elearning.heart.org" style="color:${NAVY};font-weight:600;">elearning.heart.org</a> and sign in (create a free account if needed)</li>
+          <li>Search for “<b>${aha} Precourse Self-Assessment</b>” and complete it with a score of <b>70% or higher</b></li>
+          <li><b>Bring your completion certificate to class</b> — printed or on your phone</li>
+        </ol>
+      </div>`
+  }
+  if (isHandtevy(s)) {
+    return `
+      <div style="border:1px solid #e3cf9d;border-left:4px solid ${GOLD};background:#fbf7ec;border-radius:8px;padding:14px 18px;margin:0 0 20px;">
+        <div style="font-size:13px;font-weight:800;letter-spacing:0.06em;color:#7a5c14;">BEFORE CLASS — REQUIRED</div>
+        <p style="margin:8px 0 0;font-size:13.5px;color:#4a4334;line-height:1.6;">
+          The <b>Handtevy precourse videos must be completed before the in-person session</b>.
+          Use your Handtevy Academy course invitation (check your inbox — and spam folder —
+          for the email from Handtevy) and finish all assigned videos ahead of class day.
+        </p>
+      </div>`
+  }
+  return ''
+}
+
 function reminderHtml(name: string, s: SessionRow, daysOut: number, cancelUrl: string): string {
   const first = esc((name || '').split(' ')[0] || 'there')
   const when = daysOut === 1 ? 'tomorrow' : `in ${daysOut} days`
@@ -128,6 +178,7 @@ function reminderHtml(name: string, s: SessionRow, daysOut: number, cancelUrl: s
         ${timeLine(s) ? `<div style="font-size:13.5px;color:#3a4150;margin-top:2px;">${esc(timeLine(s))}</div>` : ''}
         ${s.location ? `<div style="font-size:13.5px;color:#3a4150;margin-top:2px;">${esc(s.location)}</div>` : ''}
       </div>
+      ${precourseBlock(s)}
       <p style="margin:0 0 16px;font-size:14px;color:#3a4150;line-height:1.55;">
         Please arrive a few minutes early. If you can no longer attend, cancel your
         spot so it can go to someone else:
@@ -136,6 +187,45 @@ function reminderHtml(name: string, s: SessionRow, daysOut: number, cancelUrl: s
         <a href="${cancelUrl}" style="display:inline-block;background:#ffffff;color:#8a2b2b;border:1.5px solid #c48a8a;border-radius:7px;padding:9px 18px;font-size:13px;font-weight:700;text-decoration:none;">
           I can't make it — cancel my registration
         </a>
+      </p>
+    </div>
+    <div style="padding:14px 26px;background:#f7f8fa;border-top:1px solid #e1e4ea;">
+      <p style="margin:0;font-size:11px;color:#8a909c;line-height:1.5;">
+        This is an automated email from an unmonitored account — please do not reply.
+        Waller County EMS · Hempstead, Texas
+      </p>
+    </div>
+  </div>
+</div>`
+}
+
+/** Registration-time email (ACLS/PALS): the self-assessment is the
+ *  headline, since it takes real lead time and the cert is required. */
+function welcomeHtml(name: string, s: SessionRow, cancelUrl: string): string {
+  const first = esc((name || '').split(' ')[0] || 'there')
+  return `
+<div style="margin:0;padding:24px;background:#f2f3f6;font-family:Segoe UI,Arial,sans-serif;">
+  <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:10px;overflow:hidden;border:1px solid #e1e4ea;">
+    <div style="background:${NAVY};padding:18px 26px;border-bottom:3px solid ${GOLD};">
+      <div style="color:#ffffff;font-size:15px;font-weight:700;letter-spacing:0.12em;">WALLER COUNTY EMS</div>
+      <div style="color:${GOLD};font-size:11px;font-weight:600;letter-spacing:0.18em;margin-top:2px;">EDUCATION &amp; TRAINING</div>
+    </div>
+    <div style="padding:26px;">
+      <p style="margin:0 0 14px;font-size:15px;color:#20242c;">Hi ${first},</p>
+      <p style="margin:0 0 18px;font-size:14px;color:#3a4150;line-height:1.55;">
+        You're registered for the class below. <b>One thing needs to happen before
+        class day</b> — please don't wait until the last minute.
+      </p>
+      <div style="border:1px solid #e1e4ea;border-left:4px solid ${GOLD};border-radius:8px;padding:14px 18px;margin:0 0 20px;">
+        <div style="font-size:16px;font-weight:700;color:${NAVY};">${esc(courseName(s))}</div>
+        <div style="font-size:13.5px;color:#3a4150;margin-top:6px;">${esc(fmtClassDate(s.class_date))}</div>
+        ${timeLine(s) ? `<div style="font-size:13.5px;color:#3a4150;margin-top:2px;">${esc(timeLine(s))}</div>` : ''}
+        ${s.location ? `<div style="font-size:13.5px;color:#3a4150;margin-top:2px;">${esc(s.location)}</div>` : ''}
+      </div>
+      ${precourseBlock(s)}
+      <p style="margin:0 0 8px;font-size:12.5px;color:#8a909c;line-height:1.5;">
+        Can no longer attend? <a href="${cancelUrl}" style="color:#8a2b2b;font-weight:600;">Cancel your registration</a>
+        so the seat can go to someone else.
       </p>
     </div>
     <div style="padding:14px 26px;background:#f7f8fa;border-top:1px solid #e1e4ea;">
@@ -274,69 +364,126 @@ Deno.serve(async (req: Request) => {
       headers: { 'Content-Type': 'application/json' },
     })
   }
-  let body: { dryRun?: boolean; preview?: string; sessionId?: string } = {}
+  let body: { dryRun?: boolean; preview?: string; sessionId?: string; kind?: string } = {}
   try {
     body = await req.json()
   } catch (_) { /* defaults */ }
 
   try {
-    const stages: { daysOut: 1 | 3; col: 'reminder_1d_sent_at' | 'reminder_3d_sent_at'; date: string }[] = [
+    const SESSION_SELECT =
+      'session_id, title, card_course_name, class_date, start_time, end_time, location, max_seats, status'
+    const stages: { daysOut: 3 | 7; col: 'reminder_3d_sent_at' | 'reminder_7d_sent_at'; date: string }[] = [
+      { daysOut: 7, col: 'reminder_7d_sent_at', date: centralDateIso(7) },
       { daysOut: 3, col: 'reminder_3d_sent_at', date: centralDateIso(3) },
-      { daysOut: 1, col: 'reminder_1d_sent_at', date: centralDateIso(1) },
     ]
 
     /* Preview: one sample to one address, from the named session. */
     if (body.preview) {
       const { data: s } = await supabase
         .from('course_sessions')
-        .select('session_id, title, card_course_name, class_date, start_time, end_time, location, max_seats, status')
+        .select(SESSION_SELECT)
         .eq('session_id', body.sessionId ?? '')
         .maybeSingle()
       if (!s) return new Response(JSON.stringify({ ok: false, error: 'preview sessionId not found' }), { status: 404 })
-      const sample = reminderHtml('Sample Registrant', s as SessionRow, 3, `${base}?att=preview&t=preview`)
+      const sr = s as SessionRow
+      const demo = `${base}?att=preview&t=preview`
+      const html =
+        body.kind === 'welcome'
+          ? welcomeHtml('Sample Registrant', sr, demo)
+          : reminderHtml('Sample Registrant', sr, 7, demo)
+      const subject =
+        body.kind === 'welcome'
+          ? `[PREVIEW] Before your ${courseName(sr)} on ${fmtClassDate(sr.class_date)} — precourse required`
+          : `[PREVIEW] Reminder: ${courseName(sr)} — ${fmtClassDate(sr.class_date)}`
       const token = await graphToken()
-      const sent = await sendMail(token, body.preview, `[PREVIEW] Reminder: ${courseName(s as SessionRow)} — ${fmtClassDate((s as SessionRow).class_date)}`, sample)
-      return new Response(JSON.stringify({ ok: sent, preview: body.preview }), { headers: { 'Content-Type': 'application/json' } })
+      const sent = await sendMail(token, body.preview, subject, html)
+      return new Response(JSON.stringify({ ok: sent, preview: body.preview, kind: body.kind ?? 'reminder' }), {
+        headers: { 'Content-Type': 'application/json' },
+      })
     }
 
     const results: Record<string, unknown>[] = []
     let graph: string | null = null
-    for (const st of stages) {
-      const { data: sess } = await supabase
-        .from('course_sessions')
-        .select('session_id, title, card_course_name, class_date, start_time, end_time, location, max_seats, status')
-        .eq('class_date', st.date)
-        .in('status', ['Active', 'Scheduled'])
-      for (const s of (sess ?? []) as SessionRow[]) {
-        const { data: regs } = await supabase
-          .from('training_attendance')
-          .select(`id, student_name, student_email, cancel_token, phase, ${st.col}`)
-          .eq('session_id', s.session_id)
-          .eq('phase', 'registered')
-          .is(st.col, null)
-        for (const r of (regs ?? []) as Record<string, string>[]) {
-          const email = String(r.student_email || '').trim()
-          if (!email.includes('@')) continue
-          if (body.dryRun) {
-            results.push({ stage: `${st.daysOut}d`, session: s.session_id, name: r.student_name, email, wouldSend: true })
-            continue
+    const send = async (to: string, subject: string, html: string) => {
+      if (!graph) graph = await graphToken()
+      return sendMail(graph, to, subject, html)
+    }
+
+    /* ── Welcome (ACLS/PALS): right after registration, any hour ────── */
+    const { data: upcoming } = await supabase
+      .from('course_sessions')
+      .select(SESSION_SELECT)
+      .gt('class_date', centralDateIso(0))
+      .lte('class_date', centralDateIso(90))
+      .in('status', ['Active', 'Scheduled'])
+    for (const s of (upcoming ?? []) as SessionRow[]) {
+      if (!ahaKind(s)) continue
+      const { data: regs } = await supabase
+        .from('training_attendance')
+        .select('id, student_name, student_email, cancel_token')
+        .eq('session_id', s.session_id)
+        .eq('phase', 'registered')
+        .is('precourse_sent_at', null)
+      for (const r of (regs ?? []) as Record<string, string>[]) {
+        const email = String(r.student_email || '').trim()
+        if (!email.includes('@')) continue
+        if (body.dryRun) {
+          results.push({ stage: 'welcome', session: s.session_id, name: r.student_name, email, wouldSend: true })
+          continue
+        }
+        const ok = await send(
+          email,
+          `Before your ${courseName(s)} on ${fmtClassDate(s.class_date)} — precourse required`,
+          welcomeHtml(r.student_name, s, `${base}?att=${r.id}&t=${r.cancel_token}`),
+        )
+        if (ok) {
+          await supabase.from('training_attendance').update({ precourse_sent_at: new Date().toISOString() }).eq('id', r.id)
+        }
+        results.push({ stage: 'welcome', session: s.session_id, name: r.student_name, email, sent: ok })
+      }
+    }
+
+    /* ── 7-day / 3-day reminders: hourly cron, but send 8am-8pm CT ──── */
+    const hourCT = Number(
+      new Date().toLocaleString('en-US', { timeZone: 'America/Chicago', hour: '2-digit', hour12: false }),
+    )
+    const inWindow = hourCT >= 8 && hourCT < 20
+    if (inWindow || body.dryRun) {
+      for (const st of stages) {
+        const { data: sess } = await supabase
+          .from('course_sessions')
+          .select(SESSION_SELECT)
+          .eq('class_date', st.date)
+          .in('status', ['Active', 'Scheduled'])
+        for (const s of (sess ?? []) as SessionRow[]) {
+          const { data: regs } = await supabase
+            .from('training_attendance')
+            .select(`id, student_name, student_email, cancel_token, phase, ${st.col}`)
+            .eq('session_id', s.session_id)
+            .eq('phase', 'registered')
+            .is(st.col, null)
+          for (const r of (regs ?? []) as Record<string, string>[]) {
+            const email = String(r.student_email || '').trim()
+            if (!email.includes('@')) continue
+            if (body.dryRun) {
+              results.push({ stage: `${st.daysOut}d`, session: s.session_id, name: r.student_name, email, wouldSend: true })
+              continue
+            }
+            const cancelUrl = `${base}?att=${r.id}&t=${r.cancel_token}`
+            const ok = await send(
+              email,
+              `Reminder: ${courseName(s)} — ${fmtClassDate(s.class_date)}`,
+              reminderHtml(r.student_name, s, st.daysOut, cancelUrl),
+            )
+            if (ok) {
+              await supabase.from('training_attendance').update({ [st.col]: new Date().toISOString() }).eq('id', r.id)
+            }
+            results.push({ stage: `${st.daysOut}d`, session: s.session_id, name: r.student_name, email, sent: ok })
           }
-          if (!graph) graph = await graphToken()
-          const cancelUrl = `${base}?att=${r.id}&t=${r.cancel_token}`
-          const ok = await sendMail(
-            graph,
-            email,
-            `Reminder: ${courseName(s)} — ${fmtClassDate(s.class_date)}`,
-            reminderHtml(r.student_name, s, st.daysOut, cancelUrl),
-          )
-          if (ok) {
-            await supabase.from('training_attendance').update({ [st.col]: new Date().toISOString() }).eq('id', r.id)
-          }
-          results.push({ stage: `${st.daysOut}d`, session: s.session_id, name: r.student_name, email, sent: ok })
         }
       }
     }
-    return new Response(JSON.stringify({ ok: true, dryRun: !!body.dryRun, results }, null, 2), {
+    return new Response(JSON.stringify({ ok: true, dryRun: !!body.dryRun, inWindow, results }, null, 2), {
       headers: { 'Content-Type': 'application/json' },
     })
   } catch (err) {
