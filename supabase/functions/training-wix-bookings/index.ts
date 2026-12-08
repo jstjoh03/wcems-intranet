@@ -4,8 +4,10 @@
 // sign-up happens on the Wix member portal (not in this app), so this
 // pulls those bookers in for the Registrations view.
 //
-// Auth: signed-in WCEMS user (verified JWT). Reuses the project's
-// WIX_API_TOKEN / WIX_SITE_ID secrets.
+// Auth: signed-in WCEMS user (JWT verified in-function), or
+// `x-sync-secret: $ROSTER_SYNC_SECRET` for server-side diagnostics —
+// so verify_jwt must stay OFF (an MCP redeploy can silently reset it).
+// Reuses the project's WIX_API_TOKEN / WIX_SITE_ID secrets.
 //
 // Wix matching note: every class session of a service shares one
 // scheduleId, so we read recent bookings and narrow to THIS session in
@@ -22,7 +24,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 export const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers':
-    'authorization, x-client-info, apikey, content-type',
+    'authorization, x-client-info, apikey, content-type, x-sync-secret',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
 
@@ -172,13 +174,17 @@ Deno.serve(async (req: Request) => {
     const serviceKey = env.get('SUPABASE_SERVICE_ROLE_KEY')!
     const anonKey = env.get('SUPABASE_ANON_KEY')!
 
-    const jwt = (req.headers.get('Authorization') ?? '').replace('Bearer ', '')
-    if (!jwt) return json({ error: 'Not authenticated.' }, 401)
-    const userClient = createClient(url, anonKey, {
-      global: { headers: { Authorization: `Bearer ${jwt}` } },
-    })
-    const { data: u, error: ue } = await userClient.auth.getUser()
-    if (ue || !u?.user) return json({ error: 'Not authenticated.' }, 401)
+    const secret = env.get('ROSTER_SYNC_SECRET')
+    const secretOk = !!secret && req.headers.get('x-sync-secret') === secret
+    if (!secretOk) {
+      const jwt = (req.headers.get('Authorization') ?? '').replace('Bearer ', '')
+      if (!jwt) return json({ error: 'Not authenticated.' }, 401)
+      const userClient = createClient(url, anonKey, {
+        global: { headers: { Authorization: `Bearer ${jwt}` } },
+      })
+      const { data: u, error: ue } = await userClient.auth.getUser()
+      if (ue || !u?.user) return json({ error: 'Not authenticated.' }, 401)
+    }
 
     const admin = createClient(url, serviceKey)
     const { sessionId, debug } = await req.json()
