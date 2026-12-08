@@ -36,3 +36,9 @@
   reset it. The ai-agent cron jobs carry an anon Authorization header as
   a guard. Never redeploy a function without checking its verify_jwt
   requirement in the source header comment.
+
+- **Edge functions can't serve HTML:** the Supabase gateway rewrites
+  function responses to `text/plain` with a sandbox CSP, so a browser
+  shows raw source. Browser-facing pages live on the portal (e.g.
+  public/cancel-registration.html) and call functions via JSON; a
+  function GET may only redirect (302) to a portal page.

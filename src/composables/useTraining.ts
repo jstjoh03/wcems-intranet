@@ -75,6 +75,18 @@ function formatTimeOfDay(d: Date) {
   return m === 0 ? `${h}:00 ${ampm}` : `${h}:${pad2(m)} ${ampm}`
 }
 
+/* In-portal registrations by service+day (manual adds + the Wix-import
+   roster) — overlaid so seat counts can't under-read when someone
+   registered in the portal without a Wix booking (Justin, 2026-12-08:
+   BLS 12/15 showed 0/8 with 2 registered). */
+let portalCounts = new Map<string, number>()
+function overlayFilled(r: TrainingSessionRow): number {
+  const wix = Math.max(0, r.total_capacity - r.remaining_capacity)
+  if (!r.service_id) return wix
+  const n = portalCounts.get(`${r.service_id}|${r.local_start.slice(0, 10)}`)
+  return n !== undefined && n > wix ? n : wix
+}
+
 function rowToEvent(r: TrainingSessionRow): TrainingEvent {
   /* local_start is stored as `YYYY-MM-DDTHH:MM:SS` (no TZ) reflecting
      Central Time. Parse positionally to avoid the viewer's local
@@ -86,7 +98,7 @@ function rowToEvent(r: TrainingSessionRow): TrainingEvent {
       title: r.title,
       date: '',
       time: '',
-      filled: Math.max(0, r.total_capacity - r.remaining_capacity),
+      filled: overlayFilled(r),
       total: r.total_capacity,
       location: r.location,
       instructor: r.instructor,
@@ -107,7 +119,7 @@ function rowToEvent(r: TrainingSessionRow): TrainingEvent {
     title: r.title,
     date: `${y}-${mo}-${d}`,
     time: formatTimeOfDay(localForTime),
-    filled: Math.max(0, r.total_capacity - r.remaining_capacity),
+    filled: overlayFilled(r),
     total: r.total_capacity,
     location: r.location,
     instructor: r.instructor,
@@ -132,6 +144,16 @@ async function loadEvents() {
     errorMessage.value = error.message
     loading.value = false
     return
+  }
+  try {
+    const { data: counts } = await supabase.rpc('training_portal_registered_counts')
+    portalCounts = new Map(
+      ((counts ?? []) as { wix_service_id: string; class_date: string; registered: number }[]).map(
+        (c) => [`${c.wix_service_id}|${c.class_date}`, Number(c.registered)],
+      ),
+    )
+  } catch {
+    /* counts stay Wix-only — the widget still renders */
   }
   events.value = (data ?? []).map((r) => rowToEvent(r as TrainingSessionRow))
   lastFetchedAt.value = new Date()
