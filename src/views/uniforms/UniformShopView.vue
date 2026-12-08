@@ -191,6 +191,29 @@ function addManual() {
 const estTotal = computed(() => cart.value.reduce((s, i) => s + (i.price ?? 0) * i.qty, 0))
 const hasUnpriced = computed(() => cart.value.some((i) => i.price === null))
 
+/** Estimated charge to the allowance (Justin, 2026-12-08): provided
+ *  items are free, the first jacket is half company-paid while the
+ *  benefit is unused, and unpriced items count as $0 — the real number
+ *  lands when admin prices the order, so this is a preview. */
+const estCharge = computed(() => {
+  let benefit = uni.jacketBenefitAvailable.value
+  let sum = 0
+  for (const i of cart.value) {
+    if (i.is_provided || i.price == null) continue
+    let line = i.price * i.qty
+    if (benefit && i.is_jacket) {
+      line -= i.price / 2
+      benefit = false
+    }
+    sum += line
+  }
+  return Math.round(sum * 100) / 100
+})
+const balanceAfter = computed(() => {
+  if (!uni.account.value) return null
+  return Math.round((Number(uni.account.value.current_balance) - estCharge.value) * 100) / 100
+})
+
 /* Laurel places the orders from these emails — a line without a size
    or quantity isn't actionable, so both are required on every item. */
 const triedSubmit = ref(false)
@@ -402,6 +425,19 @@ async function sendItemRequest() {
           </div>
         </div>
         <template v-if="cart.length">
+          <div v-if="uni.account.value" class="ush__cart-balance" :class="{ 'ush__cart-balance--neg': balanceAfter !== null && balanceAfter < 0 }">
+            <span class="ush__cart-balance-row">
+              <span>Allowance remaining</span>
+              <b>${{ fmtMoney(uni.account.value.current_balance) }}</b>
+            </span>
+            <span v-if="estCharge > 0" class="ush__cart-balance-row">
+              <span>Est. after this request{{ hasUnpriced ? ' (some items unpriced)' : '' }}</span>
+              <b>${{ fmtMoney(balanceAfter!) }}</b>
+            </span>
+            <span v-if="balanceAfter !== null && balanceAfter < 0" class="ush__cart-balance-warn">
+              This looks like more than your remaining allowance — balances can't go negative, so admin can only order what your balance covers.
+            </span>
+          </div>
           <textarea v-model="notes" class="ush__textarea" rows="2" placeholder="Notes for admin — color preference, urgency… (optional)"></textarea>
           <p v-if="submitError" class="ush__error">{{ submitError }}</p>
           <button type="button" class="ush__btn ush__btn--primary ush__btn--full" :disabled="submitting" @click="submit">
@@ -608,6 +644,18 @@ async function sendItemRequest() {
 .ush__cart-remove { background: none; border: none; color: var(--color-muted); cursor: pointer; padding: 4px; }
 .ush__cart-remove:hover { color: #8a2b2b; }
 .ush__footnote { margin-top: 8px; font-size: 11.5px; color: var(--color-muted); text-align: center; }
+.ush__cart-balance {
+  display: flex; flex-direction: column; gap: 3px;
+  margin: 10px 0 4px; padding: 9px 12px;
+  border: 1px solid var(--color-line); border-radius: 9px;
+  background: var(--color-surface-2, var(--color-surface));
+  font-size: 12px; color: var(--color-ink-soft);
+}
+.ush__cart-balance-row { display: flex; justify-content: space-between; gap: 10px; }
+.ush__cart-balance-row b { color: var(--color-ink); }
+.ush__cart-balance--neg { border-color: #c48a8a; background: oklch(0.97 0.025 20); }
+.ush__cart-balance--neg .ush__cart-balance-row b { color: #8a2b2b; }
+.ush__cart-balance-warn { font-size: 11px; font-weight: 650; color: #8a2b2b; line-height: 1.4; }
 .ush__error { margin-top: 8px; font-size: 12.5px; color: #8a2b2b; }
 
 .ush__reqadd { border-top: 1px solid var(--color-line-soft); padding-top: 8px; }
