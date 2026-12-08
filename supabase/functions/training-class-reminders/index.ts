@@ -128,6 +128,11 @@ function isHandtevy(s: SessionRow): boolean {
   return /handtevy/i.test(courseName(s))
 }
 
+const AHA_LINKS: Record<'ACLS' | 'PALS', string> = {
+  ACLS: 'https://shopcpr.heart.org/acls-prework',
+  PALS: 'https://shopcpr.heart.org/pals-precourse-self-assessment',
+}
+
 /** Amber "before class" box dropped into welcome + reminder emails. */
 function precourseBlock(s: SessionRow): string {
   const aha = ahaKind(s)
@@ -136,13 +141,15 @@ function precourseBlock(s: SessionRow): string {
       <div style="border:1px solid #e3cf9d;border-left:4px solid ${GOLD};background:#fbf7ec;border-radius:8px;padding:14px 18px;margin:0 0 20px;">
         <div style="font-size:13px;font-weight:800;letter-spacing:0.06em;color:#7a5c14;">BEFORE CLASS — REQUIRED</div>
         <p style="margin:8px 0 0;font-size:13.5px;color:#4a4334;line-height:1.6;">
-          Complete the AHA <b>${aha} Precourse Self-Assessment</b> before class:
+          Complete the AHA <b>${aha} Precourse Self-Assessment</b> (score <b>70% or higher</b> —
+          sign in with or create a free AHA account) and <b>bring your completion certificate
+          to class</b>, printed or on your phone.
         </p>
-        <ol style="margin:8px 0 0;padding-left:20px;font-size:13.5px;color:#4a4334;line-height:1.7;">
-          <li>Go to <a href="https://elearning.heart.org" style="color:${NAVY};font-weight:600;">elearning.heart.org</a> and sign in (create a free account if needed)</li>
-          <li>Search for “<b>${aha} Precourse Self-Assessment</b>” and complete it with a score of <b>70% or higher</b></li>
-          <li><b>Bring your completion certificate to class</b> — printed or on your phone</li>
-        </ol>
+        <p style="margin:12px 0 2px;">
+          <a href="${AHA_LINKS[aha]}" style="display:inline-block;background:${NAVY};color:#ffffff;border-radius:7px;padding:9px 18px;font-size:13px;font-weight:700;text-decoration:none;">
+            Open the ${aha} Precourse Self-Assessment
+          </a>
+        </p>
       </div>`
   }
   if (isHandtevy(s)) {
