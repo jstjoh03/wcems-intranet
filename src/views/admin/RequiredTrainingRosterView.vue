@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, ShieldCheck, Check, UserCheck, Download, FileText, X } from 'lucide-vue-next'
+import { ArrowLeft, ShieldCheck, Check, UserCheck, MonitorCheck, Download, FileText, X } from 'lucide-vue-next'
 import AppCard from '@/components/primitives/AppCard.vue'
 import Eyebrow from '@/components/primitives/Eyebrow.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -30,6 +30,7 @@ const {
   trainingById,
   completionsFor,
   adminMarkComplete,
+  adminMarkVideoWatched,
   matchesAudienceFilterForUser,
   isRequiredForUser,
   getOverride,
@@ -252,6 +253,25 @@ async function onMark(row: RosterRow) {
     if (!result.ok) markError.value = result.error
   } finally {
     markingId.value = null
+  }
+}
+
+/* Video-only check-off for group viewings: the employee still takes the
+   quiz and signs themselves (Justin, 2026-12-08). */
+const videoMarkingId = ref<string | null>(null)
+async function onMarkVideo(row: RosterRow) {
+  if (videoMarkingId.value === row.user.id) return
+  videoMarkingId.value = row.user.id
+  markError.value = null
+  try {
+    const result = await adminMarkVideoWatched(
+      trainingId.value,
+      row.user.id,
+      markNote.value || 'Group viewing — video watched with admin',
+    )
+    if (!result.ok) markError.value = result.error
+  } finally {
+    videoMarkingId.value = null
   }
 }
 
@@ -599,6 +619,17 @@ async function downloadRosterPdf() {
             </td>
             <td class="rtr-table__actions">
               <button
+                v-if="canManage && r.status !== 'signed' && r.requirement !== 'force_exclude' && !r.completion?.videoCompletedAt"
+                type="button"
+                class="rtr-mark"
+                :disabled="videoMarkingId === r.user.id"
+                title="Group viewing: unlocks the quiz & signature — they finish those themselves"
+                @click="onMarkVideo(r)"
+              >
+                <MonitorCheck :size="12" :stroke-width="2" />
+                {{ videoMarkingId === r.user.id ? 'Marking…' : 'Video watched' }}
+              </button>
+              <button
                 v-if="canManage && r.status !== 'signed' && r.requirement !== 'force_exclude'"
                 type="button"
                 class="rtr-mark"
@@ -668,6 +699,17 @@ async function downloadRosterPdf() {
               <span class="rtr-ctag">{{ r.completion?.quizScore != null ? `${Math.round(Number(r.completion.quizScore))}%` : 'knowledge test' }}</span>
             </td>
             <td class="rtr-table__actions">
+              <button
+                v-if="canManage && r.status !== 'signed' && r.requirement !== 'force_exclude' && !r.completion?.videoCompletedAt"
+                type="button"
+                class="rtr-mark"
+                :disabled="videoMarkingId === r.user.id"
+                title="Group viewing: unlocks the quiz & signature — they finish those themselves"
+                @click="onMarkVideo(r)"
+              >
+                <MonitorCheck :size="12" :stroke-width="2" />
+                {{ videoMarkingId === r.user.id ? 'Marking…' : 'Video watched' }}
+              </button>
               <button
                 v-if="canManage && r.status !== 'signed' && r.requirement !== 'force_exclude'"
                 type="button"
@@ -947,6 +989,10 @@ async function downloadRosterPdf() {
 .rtr-table__actions {
   width: 1%;
   text-align: right;
+  white-space: nowrap;
+}
+.rtr-table__actions .rtr-mark + .rtr-mark {
+  margin-left: 6px;
 }
 
 /* FT / PT group section headers inside the table */

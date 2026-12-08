@@ -738,6 +738,37 @@ export function useRequiredTraining() {
     return { ok: true }
   }
 
+  /* Admin: mark only the VIDEO portion watched (group viewing on one
+     screen — Justin, 2026-12-08). Quiz + attestation stay with the
+     employee; their next visit to the training opens at the quiz. */
+  async function adminMarkVideoWatched(
+    trainingId: string,
+    targetUserId: string,
+    note?: string,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (auth.usingDevStub) return { ok: true }
+    const { error } = await supabase.rpc('admin_mark_required_training_video', {
+      training_id: trainingId,
+      target_user_id: targetUserId,
+      note: note ?? null,
+    })
+    if (error) return { ok: false, error: error.message }
+    const { data } = await supabase
+      .from('required_training_completions')
+      .select(COMPLETION_COLUMNS)
+      .eq('required_training_id', trainingId)
+      .eq('user_id', targetUserId)
+      .maybeSingle()
+    if (data) {
+      const row = completionFromRow(data as CompletionRow)
+      completions.value = [
+        ...completions.value.filter((c) => c.id !== row.id),
+        row,
+      ]
+    }
+    return { ok: true }
+  }
+
   /* Admin CRUD on modules. */
   async function saveTraining(input: SaveTrainingInput): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
     const row = {
@@ -948,6 +979,7 @@ export function useRequiredTraining() {
     saveWatchProgress,
     submitAttestation,
     adminMarkComplete,
+    adminMarkVideoWatched,
     saveTraining,
     deleteTraining,
     quizConfigFor,
