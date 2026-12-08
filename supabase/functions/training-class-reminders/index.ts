@@ -35,6 +35,8 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 const env = Deno.env
 
 const SENDER = 'education@wallercountyems.com'
+const CONTACT = 'justin.stjohn@wallercountyems.com'
+const LOGO = 'https://employee.wallercountyems.com/email-logo.png'
 const NAVY = '#182644'
 const GOLD = '#a8842c'
 
@@ -163,9 +165,16 @@ function reminderHtml(name: string, s: SessionRow, daysOut: number, cancelUrl: s
   return `
 <div style="margin:0;padding:24px;background:#f2f3f6;font-family:Segoe UI,Arial,sans-serif;">
   <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:10px;overflow:hidden;border:1px solid #e1e4ea;">
-    <div style="background:${NAVY};padding:18px 26px;border-bottom:3px solid ${GOLD};">
-      <div style="color:#ffffff;font-size:15px;font-weight:700;letter-spacing:0.12em;">WALLER COUNTY EMS</div>
-      <div style="color:${GOLD};font-size:11px;font-weight:600;letter-spacing:0.18em;margin-top:2px;">EDUCATION &amp; TRAINING</div>
+    <div style="background:${NAVY};padding:16px 26px;border-bottom:3px solid ${GOLD};">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+        <td style="vertical-align:middle;padding-right:14px;">
+          <img src="${LOGO}" width="52" height="52" alt="Waller County EMS" style="display:block;border:0;" />
+        </td>
+        <td style="vertical-align:middle;">
+          <div style="color:#ffffff;font-size:15px;font-weight:700;letter-spacing:0.12em;font-family:Segoe UI,Arial,sans-serif;">WALLER COUNTY EMS</div>
+          <div style="color:${GOLD};font-size:11px;font-weight:600;letter-spacing:0.18em;margin-top:2px;font-family:Segoe UI,Arial,sans-serif;">EDUCATION &amp; TRAINING</div>
+        </td>
+      </tr></table>
     </div>
     <div style="padding:26px;">
       <p style="margin:0 0 14px;font-size:15px;color:#20242c;">Hi ${first},</p>
@@ -190,9 +199,12 @@ function reminderHtml(name: string, s: SessionRow, daysOut: number, cancelUrl: s
       </p>
     </div>
     <div style="padding:14px 26px;background:#f7f8fa;border-top:1px solid #e1e4ea;">
+      <p style="margin:0 0 4px;font-size:11px;color:#8a909c;line-height:1.5;">
+        Questions? Email <a href="mailto:${CONTACT}" style="color:${NAVY};font-weight:600;">${CONTACT}</a>
+      </p>
       <p style="margin:0;font-size:11px;color:#8a909c;line-height:1.5;">
-        This is an automated email from an unmonitored account — please do not reply.
-        Waller County EMS · Hempstead, Texas
+        This is an automated email from an unmonitored account — please do not reply directly.<br>
+        Waller County EMS · 1134 Austin St, Hempstead, TX 77445 · 979-826-6063
       </p>
     </div>
   </div>
@@ -206,9 +218,16 @@ function welcomeHtml(name: string, s: SessionRow, cancelUrl: string): string {
   return `
 <div style="margin:0;padding:24px;background:#f2f3f6;font-family:Segoe UI,Arial,sans-serif;">
   <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:10px;overflow:hidden;border:1px solid #e1e4ea;">
-    <div style="background:${NAVY};padding:18px 26px;border-bottom:3px solid ${GOLD};">
-      <div style="color:#ffffff;font-size:15px;font-weight:700;letter-spacing:0.12em;">WALLER COUNTY EMS</div>
-      <div style="color:${GOLD};font-size:11px;font-weight:600;letter-spacing:0.18em;margin-top:2px;">EDUCATION &amp; TRAINING</div>
+    <div style="background:${NAVY};padding:16px 26px;border-bottom:3px solid ${GOLD};">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+        <td style="vertical-align:middle;padding-right:14px;">
+          <img src="${LOGO}" width="52" height="52" alt="Waller County EMS" style="display:block;border:0;" />
+        </td>
+        <td style="vertical-align:middle;">
+          <div style="color:#ffffff;font-size:15px;font-weight:700;letter-spacing:0.12em;font-family:Segoe UI,Arial,sans-serif;">WALLER COUNTY EMS</div>
+          <div style="color:${GOLD};font-size:11px;font-weight:600;letter-spacing:0.18em;margin-top:2px;font-family:Segoe UI,Arial,sans-serif;">EDUCATION &amp; TRAINING</div>
+        </td>
+      </tr></table>
     </div>
     <div style="padding:26px;">
       <p style="margin:0 0 14px;font-size:15px;color:#20242c;">Hi ${first},</p>
@@ -229,9 +248,12 @@ function welcomeHtml(name: string, s: SessionRow, cancelUrl: string): string {
       </p>
     </div>
     <div style="padding:14px 26px;background:#f7f8fa;border-top:1px solid #e1e4ea;">
+      <p style="margin:0 0 4px;font-size:11px;color:#8a909c;line-height:1.5;">
+        Questions? Email <a href="mailto:${CONTACT}" style="color:${NAVY};font-weight:600;">${CONTACT}</a>
+      </p>
       <p style="margin:0;font-size:11px;color:#8a909c;line-height:1.5;">
-        This is an automated email from an unmonitored account — please do not reply.
-        Waller County EMS · Hempstead, Texas
+        This is an automated email from an unmonitored account — please do not reply directly.<br>
+        Waller County EMS · 1134 Austin St, Hempstead, TX 77445 · 979-826-6063
       </p>
     </div>
   </div>
@@ -244,9 +266,12 @@ function page(title: string, bodyHtml: string): Response {
 <title>${esc(title)}</title></head>
 <body style="margin:0;padding:28px 16px;background:#f2f3f6;font-family:Segoe UI,Arial,sans-serif;">
   <div style="max-width:480px;margin:0 auto;background:#fff;border:1px solid #e1e4ea;border-radius:10px;overflow:hidden;">
-    <div style="background:${NAVY};padding:16px 22px;border-bottom:3px solid ${GOLD};">
-      <div style="color:#fff;font-size:14px;font-weight:700;letter-spacing:0.12em;">WALLER COUNTY EMS</div>
-      <div style="color:${GOLD};font-size:10.5px;font-weight:600;letter-spacing:0.18em;margin-top:2px;">EDUCATION &amp; TRAINING</div>
+    <div style="background:${NAVY};padding:14px 22px;border-bottom:3px solid ${GOLD};display:flex;align-items:center;gap:12px;">
+      <img src="${LOGO}" width="44" height="44" alt="" style="display:block;border:0;" />
+      <div>
+        <div style="color:#fff;font-size:14px;font-weight:700;letter-spacing:0.12em;">WALLER COUNTY EMS</div>
+        <div style="color:${GOLD};font-size:10.5px;font-weight:600;letter-spacing:0.18em;margin-top:2px;">EDUCATION &amp; TRAINING</div>
+      </div>
     </div>
     <div style="padding:24px 22px;">${bodyHtml}</div>
   </div>
