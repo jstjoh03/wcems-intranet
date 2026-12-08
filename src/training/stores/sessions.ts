@@ -443,6 +443,23 @@ export const useSessionsStore = defineStore('sessions', () => {
       throw new Error('Please enter a valid email.')
     }
     if (!name) throw new Error('Please enter the registrant’s name.')
+    /* One row per (session, email): the upsert used to silently REPLACE
+       a different person already registered under the same email, so a
+       family added under one shared address collapsed to the last name
+       typed (Justin, 2026-12-08). Refuse instead and say how to do it. */
+    const { data: existing } = await supabase
+      .from('training_attendance')
+      .select('student_name')
+      .eq('session_id', opts.sessionId)
+      .eq('student_email', email)
+      .maybeSingle()
+    if (existing && existing.student_name?.trim().toLowerCase() !== name.toLowerCase()) {
+      throw new Error(
+        `${email} is already on this session as "${existing.student_name}". ` +
+          `Each registrant needs their own email — for a shared inbox, use plus-addressing ` +
+          `(e.g. name+${name.split(' ')[0]?.toLowerCase() || 'kid'}@gmail.com), which still delivers to the same mailbox.`,
+      )
+    }
     const { error: e } = await supabase.from('training_attendance').upsert(
       {
         session_id: opts.sessionId,
