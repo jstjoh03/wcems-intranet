@@ -1,28 +1,51 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { Check } from 'lucide-vue-next'
 import { useClinical } from '@/composables/useClinical'
+import { usePipeline } from '@/composables/usePipeline'
 import {
   activeTransitionFor,
   gateItemsFor,
   GATE_SECTIONS,
   petitionItemsFor,
   TRANSITIONS,
+  type GateItem,
 } from '@/constants/pipelineGates'
 import type { PipelinePerson } from '@/types'
 
 /**
- * Read-only mirror of the credentialing checklist in the employee's
- * clinical file. The ONE working list lives on the FTEP pipeline's
- * trainee card (Justin, 2026-12-02: "I want only 1 place to check
- * these things off") — this renders the exact same items, grouped by
- * the printed checklist's A/B/C sections, and never writes.
+ * The credentialing checklist in the employee's clinical file. Was a
+ * read-only mirror of the FTEP trainee card (2026-12-02 one-place
+ * rule), but closing out a file from here kept dead-ending the CDO
+ * (Justin, 2026-12-08: "still is not allowing me to check off") — so
+ * editors can now check off HERE too, with the exact same writes the
+ * card makes. Both surfaces stay live; the pipeline modal remains the
+ * read-only one.
  */
 
 const props = defineProps<{ person: PipelinePerson }>()
 const emit = defineEmits<{ megacode: [] }>()
 
-const { gatesFor, gateStatsFor } = useClinical()
+const { gatesFor, gateStatsFor, canEdit } = useClinical()
+const pipeline = usePipeline()
+const gateError = ref<string | null>(null)
+const busyKey = ref<string | null>(null)
+
+/* Same cycle as the trainee card: (to do / pending) → complete → n/a →
+   pending. Access-kind items don't exist on these tracks. */
+async function cycleGate(item: GateItem) {
+  if (!canEdit.value || !transition.value || item.kind === 'access') return
+  gateError.value = null
+  busyKey.value = item.key
+  try {
+    const next = item.status === 'complete' ? 'na' : item.status === 'na' ? 'pending' : 'complete'
+    await pipeline.setGate(props.person.record.id, transition.value, item.key, next, item.value)
+  } catch (err) {
+    gateError.value = (err as Error).message
+  } finally {
+    busyKey.value = null
+  }
+}
 
 const transition = computed(() => activeTransitionFor(props.person.record))
 
@@ -75,18 +98,33 @@ function fmt(iso: string | null): string {
       <span class="cc__count">{{ doneCount }} of {{ totalCount }}</span>
     </div>
     <div class="cc__sub">
-      Mirror of the credentialing checklist — check-offs happen in one place, on the FTEP
-      pipeline's trainee card.
+      <template v-if="canEdit">
+        Tap a box to check an item off — the same list the FTEP trainee card works from.
+        Exams, mega codes, counts and signatures still verify themselves.
+      </template>
+      <template v-else>
+        Credentialing checklist — items are checked off by the clinical department.
+      </template>
     </div>
+    <p v-if="gateError" class="cc__err">{{ gateError }}</p>
     <template v-for="sec in sections" :key="sec.key">
       <div v-if="sec.label" class="cc__sec">{{ sec.label }}</div>
       <div v-for="r in sec.items" :key="r.key" class="cc__row">
-        <span
+        <component
+          :is="canEdit ? 'button' : 'span'"
+          type="button"
           class="cc__tick"
-          :class="{ 'cc__tick--done': r.status === 'complete' || r.status === 'na' }"
+          :class="{
+            'cc__tick--done': r.status === 'complete' || r.status === 'na',
+            'cc__tick--btn': canEdit,
+          }"
+          :disabled="busyKey === r.key"
+          :title="canEdit ? `Mark (now: ${r.status === 'untracked' ? 'to do' : r.status})` : undefined"
+          @click="canEdit ? cycleGate(r) : undefined"
         >
-          <Check v-if="r.status === 'complete' || r.status === 'na'" :size="12" :stroke-width="3" />
-        </span>
+          <Check v-if="r.status === 'complete'" :size="12" :stroke-width="3" />
+          <template v-else-if="r.status === 'na'">–</template>
+        </component>
         <span class="cc__label" :class="{ 'cc__label--done': r.status === 'complete' }">
           {{ r.label }}
           <span v-if="r.hint" class="cc__hint">{{ r.hint }}</span>
@@ -147,6 +185,10 @@ function fmt(iso: string | null): string {
   color: #fff; align-self: center;
 }
 .cc__tick--done { background: var(--color-success-500); border-color: var(--color-success-500); }
+button.cc__tick { cursor: pointer; padding: 0; font: inherit; font-size: 11px; font-weight: 700; }
+button.cc__tick:hover { border-color: var(--color-accent-600); }
+button.cc__tick--done:hover { border-color: var(--color-success-600, var(--color-success-500)); }
+.cc__err { font-size: 11.5px; color: var(--color-danger-500, #8a2b2b); margin: 0 0 6px; }
 .cc__label { color: var(--color-ink-soft); min-width: 0; }
 .cc__label--done { color: var(--color-ink); }
 .cc__hint { margin-left: 5px; font-size: 10.5px; color: var(--color-muted-soft); }
