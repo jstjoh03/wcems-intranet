@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { X } from 'lucide-vue-next'
 import type { PipelinePerson, PipelinePhase, PipelineRequirement } from '@/types'
 import {
@@ -36,6 +37,7 @@ const emit = defineEmits<{
 }>()
 
 const auth = useAuthStore()
+const router = useRouter()
 const {
   canEdit,
   gatesFor,
@@ -59,6 +61,19 @@ const petitions = computed(() => petitionItemsFor(record.value, gateRows.value))
 /* Active checklist tracks check off in ONE place — the FTEP trainee
    card; the modal mirrors them read-only (Justin, 2026-12-02). */
 const cardManaged = computed(() => isCardManaged(transition.value))
+/* A click on a mirrored circle flashes the notice instead of dying
+   silently (Justin, 2026-12-08: looked like check-off was broken). */
+const mirrorFlash = ref(false)
+let mirrorTimer: ReturnType<typeof setTimeout> | null = null
+function flashMirror() {
+  mirrorFlash.value = true
+  if (mirrorTimer) clearTimeout(mirrorTimer)
+  mirrorTimer = setTimeout(() => (mirrorFlash.value = false), 1600)
+}
+function openFtepBoard() {
+  emit('close')
+  void router.push('/clinical/ftep')
+}
 const allGatesDone = computed(
   () => items.value.length > 0 && items.value.every((i) => i.status === 'complete' || i.status === 'na'),
 )
@@ -345,16 +360,19 @@ async function saveForm() {
         <!-- Gates -->
         <section v-if="items.length" class="pm__section">
           <h4 class="pm__h">Credentialing gates <span v-if="def" class="pm__h-sub">{{ def.label }}</span></h4>
-          <p v-if="canEdit && cardManaged" class="pm__mirror">
-            Read-only mirror — check these off on the FTEP pipeline's trainee card.
+          <p v-if="canEdit && cardManaged" class="pm__mirror" :class="{ 'pm__mirror--flash': mirrorFlash }">
+            Read-only mirror — this track checks off on the FTEP trainee card.
+            <button type="button" class="pm__mirror-go" @click="openFtepBoard">Open the FTEP board →</button>
           </p>
           <PipelineGateRow
             v-for="item in items"
             :key="item.key"
             :item="item"
             :editable="canEdit && !cardManaged"
+            :locked-hint="canEdit && cardManaged ? 'Checked off on the FTEP trainee card — use Open the FTEP board above' : undefined"
             @cycle="cycleGate(item)"
             @set-value="(v) => setGateValue(item, v)"
+            @locked="flashMirror"
           />
           <div v-if="petitions.length" class="pm__pets">
             <button
@@ -644,8 +662,22 @@ async function saveForm() {
   color: var(--color-accent-700);
 }
 .pm__mirror {
-  font-size: 11px; color: var(--color-muted); margin: 0 0 6px; font-style: italic;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  font-size: 11.5px; font-weight: 600; color: oklch(0.45 0.1 60);
+  background: oklch(0.975 0.02 75); border: 1px solid oklch(0.88 0.05 75);
+  border-radius: 8px; padding: 7px 10px; margin: 0 0 8px;
+  transition: box-shadow 0.25s, border-color 0.25s;
 }
+.pm__mirror--flash {
+  border-color: oklch(0.7 0.13 60);
+  box-shadow: 0 0 0 3px oklch(0.7 0.13 60 / 0.25);
+}
+.pm__mirror-go {
+  border: 0; background: var(--color-brand-800); color: #fff;
+  font-family: var(--font-sans); font-size: 11px; font-weight: 700;
+  border-radius: 6px; padding: 4px 9px; cursor: pointer;
+}
+.pm__mirror-go:hover { background: var(--color-brand-700); }
 .pm__pets {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));

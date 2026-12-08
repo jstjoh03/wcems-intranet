@@ -12,11 +12,16 @@ import type { GateItem } from '@/constants/pipelineGates'
 const props = defineProps<{
   item: GateItem
   editable: boolean
+  /** Why the row is read-only for someone who could otherwise edit —
+   *  clicking the circle then emits 'locked' instead of doing nothing
+   *  (Justin, 2026-12-08: dead circles read as a broken check-off). */
+  lockedHint?: string
 }>()
 
 const emit = defineEmits<{
   (e: 'cycle'): void
   (e: 'set-value', value: string): void
+  (e: 'locked'): void
 }>()
 
 const draft = ref(props.item.value ?? '')
@@ -59,6 +64,16 @@ function icon(): string {
       :class="`gate__ic--${item.status}`"
       :title="`Mark (now: ${item.status === 'untracked' ? 'to do' : item.status})`"
       @click="emit('cycle')"
+    >
+      {{ icon() }}
+    </button>
+    <button
+      v-else-if="lockedHint"
+      type="button"
+      class="gate__ic gate__ic--locked"
+      :class="`gate__ic--${item.status}`"
+      :title="lockedHint"
+      @click="emit('locked')"
     >
       {{ icon() }}
     </button>
@@ -130,6 +145,9 @@ function icon(): string {
 }
 button.gate__ic {
   cursor: pointer;
+}
+button.gate__ic--locked {
+  cursor: help;
 }
 button.gate__ic:hover {
   border-color: var(--color-accent-600);
