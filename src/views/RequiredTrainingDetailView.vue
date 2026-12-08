@@ -10,6 +10,7 @@ import {
   useRequiredTraining,
   type RtQuizQuestionPublic,
   type RtQuizResult,
+  type RtQuizReviewQuestion,
 } from '@/composables/useRequiredTraining'
 import { generateRequiredTrainingCertificate } from '@/lib/requiredTrainingCertificate'
 import type { RequiredTraining } from '@/types'
@@ -29,6 +30,7 @@ const {
   quizConfigFor,
   startQuiz,
   submitQuizAnswers,
+  reviewQuiz,
 } = useRequiredTraining()
 
 const trainingId = computed(() => String(route.params.id))
@@ -380,6 +382,34 @@ async function finishQuiz() {
   quizStage.value = 'result'
 }
 
+/* Post-pass review — what they missed, with the correct answers
+   (Justin, 2026-12-08). Unlocks server-side only after a pass. */
+const reviewOpen = ref(false)
+const reviewLoading = ref(false)
+const reviewError = ref<string | null>(null)
+const reviewQs = ref<RtQuizReviewQuestion[]>([])
+const reviewMissed = computed(() => reviewQs.value.filter((q) => q.pickedIdx !== q.correctIdx))
+async function toggleReview() {
+  if (reviewOpen.value) {
+    reviewOpen.value = false
+    return
+  }
+  if (!reviewQs.value.length) {
+    reviewLoading.value = true
+    reviewError.value = null
+    const res = await reviewQuiz(trainingId.value)
+    reviewLoading.value = false
+    if (!res.ok) {
+      reviewError.value = res.error
+      reviewOpen.value = true
+      return
+    }
+    reviewQs.value = res.questions
+  }
+  reviewOpen.value = true
+}
+
+
 /* ── Attestation + submit ────────────────────────────────────────── */
 const signatureData = ref<string>('')
 const submitting = ref(false)
@@ -678,6 +708,33 @@ const isYoutube = computed(() => training.value?.videoSource === 'youtube')
             <Check :size="14" :stroke-width="2.5" />
             Test passed{{ alreadyComplete ? ' — you’re all set.' : '. Don’t forget to sign the attestation below.' }}
           </p>
+          <div class="rtd__review-wrap">
+            <button type="button" class="rtd__btn" :disabled="reviewLoading" @click="toggleReview">
+              {{ reviewLoading ? 'Loading…' : reviewOpen ? 'Hide the review' : 'See what you missed' }}
+            </button>
+            <div v-if="reviewOpen && reviewError" class="rtd__error">{{ reviewError }}</div>
+            <div v-else-if="reviewOpen" class="rtd__review">
+              <p v-if="reviewMissed.length === 0" class="rtd__quiz-note">
+                Nothing to review — you didn't miss a single question on your passing attempt.
+              </p>
+              <template v-else>
+                <p class="rtd__quiz-note">
+                  You missed {{ reviewMissed.length }} question{{ reviewMissed.length === 1 ? '' : 's' }} on your passing attempt:
+                </p>
+                <ol class="rtd__quiz-list">
+                  <li v-for="q in reviewMissed" :key="q.no" class="rtd__quiz-q">
+                    <p class="rtd__quiz-prompt">{{ q.no }}. {{ q.prompt }}</p>
+                    <div class="rtd__review-opt rtd__review-opt--wrong">
+                      Your answer: {{ q.pickedIdx != null ? q.options[q.pickedIdx] : '(no answer)' }}
+                    </div>
+                    <div class="rtd__review-opt rtd__review-opt--right">
+                      Correct answer: {{ q.options[q.correctIdx] }}
+                    </div>
+                  </li>
+                </ol>
+              </template>
+            </div>
+          </div>
         </template>
 
         <template v-else-if="!videoComplete">
@@ -753,6 +810,33 @@ const isYoutube = computed(() => training.value?.videoSource === 'youtube')
             <p class="rtd__quiz-note">
               {{ alreadyComplete ? 'Your score has been recorded — you’re all set.' : 'Don’t forget to sign the attestation below.' }}
             </p>
+          <div class="rtd__review-wrap">
+            <button type="button" class="rtd__btn" :disabled="reviewLoading" @click="toggleReview">
+              {{ reviewLoading ? 'Loading…' : reviewOpen ? 'Hide the review' : 'See what you missed' }}
+            </button>
+            <div v-if="reviewOpen && reviewError" class="rtd__error">{{ reviewError }}</div>
+            <div v-else-if="reviewOpen" class="rtd__review">
+              <p v-if="reviewMissed.length === 0" class="rtd__quiz-note">
+                Nothing to review — you didn't miss a single question on your passing attempt.
+              </p>
+              <template v-else>
+                <p class="rtd__quiz-note">
+                  You missed {{ reviewMissed.length }} question{{ reviewMissed.length === 1 ? '' : 's' }} on your passing attempt:
+                </p>
+                <ol class="rtd__quiz-list">
+                  <li v-for="q in reviewMissed" :key="q.no" class="rtd__quiz-q">
+                    <p class="rtd__quiz-prompt">{{ q.no }}. {{ q.prompt }}</p>
+                    <div class="rtd__review-opt rtd__review-opt--wrong">
+                      Your answer: {{ q.pickedIdx != null ? q.options[q.pickedIdx] : '(no answer)' }}
+                    </div>
+                    <div class="rtd__review-opt rtd__review-opt--right">
+                      Correct answer: {{ q.options[q.correctIdx] }}
+                    </div>
+                  </li>
+                </ol>
+              </template>
+            </div>
+          </div>
           </div>
           <div v-else class="rtd__quiz-result rtd__quiz-result--fail">
             <p class="rtd__quiz-score">
@@ -1013,6 +1097,20 @@ const isYoutube = computed(() => training.value?.videoSource === 'youtube')
   font-size: 12px;
   color: var(--color-success-500);
   font-weight: 600;
+}
+
+/* Post-pass review of missed questions */
+.rtd__review-wrap { margin-top: 10px; }
+.rtd__review { margin-top: 10px; display: grid; gap: 4px; }
+.rtd__review-opt {
+  font-size: 12.5px; border-radius: 7px; padding: 6px 10px; margin-top: 4px;
+  border: 1px solid var(--color-line);
+}
+.rtd__review-opt--wrong {
+  color: #8a2b2b; background: oklch(0.97 0.03 20); border-color: oklch(0.86 0.06 20);
+}
+.rtd__review-opt--right {
+  color: var(--color-success-600, #1d6b3c); background: oklch(0.97 0.03 150); border-color: oklch(0.86 0.06 150);
 }
 
 /* Knowledge-test card */

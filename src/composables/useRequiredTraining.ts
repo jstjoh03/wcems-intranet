@@ -212,6 +212,16 @@ export interface RtQuizResult {
   missed: number[]
 }
 
+/** Post-pass review row — the answer key rides along, so the RPC only
+ *  releases these once the caller has a passing quiz_score. */
+export interface RtQuizReviewQuestion {
+  no: number
+  prompt: string
+  options: string[]
+  correctIdx: number
+  pickedIdx: number | null
+}
+
 export interface RtQuizQuestionAdmin {
   id: string | null
   sort: number
@@ -881,6 +891,19 @@ export function useRequiredTraining() {
     return { ok: true, result: data as RtQuizResult }
   }
 
+  /** Crew: review the latest PASSING attempt — question, their pick,
+   *  and the correct answer (Justin, 2026-12-08). The RPC refuses
+   *  until quiz_score is stamped, keeping the key safe pre-pass. */
+  async function reviewQuiz(
+    trainingId: string,
+  ): Promise<{ ok: true; questions: RtQuizReviewQuestion[] } | { ok: false; error: string }> {
+    if (auth.usingDevStub) return { ok: true, questions: [] }
+    const { data, error } = await supabase.rpc('rt_quiz_review', { p_training_id: trainingId })
+    if (error) return { ok: false, error: error.message }
+    const payload = data as { questions?: RtQuizReviewQuestion[] }
+    return { ok: true, questions: payload.questions ?? [] }
+  }
+
   /** Admin: full question rows incl. the answer key (RLS limits this
    *  read to admins). */
   async function loadQuizQuestions(
@@ -985,6 +1008,7 @@ export function useRequiredTraining() {
     quizConfigFor,
     startQuiz,
     submitQuizAnswers,
+    reviewQuiz,
     loadQuizQuestions,
     saveQuizQuestions,
     matchesAudienceFilter,
