@@ -30,7 +30,8 @@
   is from an unmonitored account. The Outlook connector strips inline
   styles from drafts; fully styled mail must go through Graph.
 
-- **Fragile:** `send-announcement-push` (and the other pg_net-called
+- **Fragile:** `send-announcement-push`, `training-wix-bookings`,
+  `training-class-reminders` (and the other pg_net-called or public
   functions) must keep verify_jwt OFF — an MCP redeploy can silently
   reset it. The ai-agent cron jobs carry an anon Authorization header as
   a guard. Never redeploy a function without checking its verify_jwt
