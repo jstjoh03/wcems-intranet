@@ -278,20 +278,38 @@ function seedDevFixture() {
   lastFetchedAt.value = new Date()
 }
 
+/** PostgREST caps any select at 1,000 rows and truncates SILENTLY.
+ *  The 2026-12-08 credentialing-history backfill pushed
+ *  pipeline_gate_progress past that, and fresh check-offs vanished
+ *  from the capped load (writes saved; the reload dropped them).
+ *  Page through explicitly for tables that can grow. */
+async function fetchAllRows(
+  table: string,
+  select: string,
+): Promise<{ data: Record<string, unknown>[]; error: { message: string } | null }> {
+  const out: Record<string, unknown>[] = []
+  const PAGE = 1000
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase.from(table).select(select).range(from, from + PAGE - 1)
+    if (error) return { data: out, error }
+    out.push(...((data ?? []) as unknown as Record<string, unknown>[]))
+    if (!data || data.length < PAGE) break
+  }
+  return { data: out, error: null }
+}
+
 async function loadAll() {
   loading.value = true
   errorMessage.value = null
   const [recRes, gateRes, edRes, reqRes, compRes, phaseRes] = await Promise.all([
     supabase.from('pipeline_records').select(RECORD_SELECT),
-    supabase.from('pipeline_gate_progress').select(GATE_SELECT),
+    fetchAllRows('pipeline_gate_progress', GATE_SELECT),
     supabase.from('pipeline_editors').select('user_id'),
     supabase
       .from('pipeline_requirements')
       .select('id, name, cycle, active, sort, notes, required_levels, initial_due_at')
       .order('sort'),
-    supabase
-      .from('pipeline_requirement_completions')
-      .select('id, requirement_id, user_id, completed_at, expires_at, source, note'),
+    fetchAllRows('pipeline_requirement_completions', 'id, requirement_id, user_id, completed_at, expires_at, source, note'),
     supabase
       .from('ftep_phase_progress')
       .select('id, record_id, phase_key, fto_user_id, fto_name, started_at, completed_at, note, scheduled_days'),
