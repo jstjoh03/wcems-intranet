@@ -360,12 +360,22 @@ async function save() {
     })
 
     emit('saved')
+    /* Belt + suspenders: hosts close on @saved, but a final close also
+       empties the timeline, and a drawer left open then re-rendered as
+       "anchor a phase start" right after a successful close-out
+       (Justin, 2026-12-08). */
+    emit('close')
   } catch (e) {
     error.value = (e as Error).message
   } finally {
     busy.value = false
   }
 }
+
+/** Program finished: nothing in progress because everything cleared. */
+const programComplete = computed(
+  () => !cur.value && !props.person.record.workingPhase && !!props.person.record.clearedPhase,
+)
 </script>
 
 <template>
@@ -384,7 +394,14 @@ async function save() {
 
       <div class="ad__bd">
         <div v-if="!timeline || !cur" class="ad__note">
-          No phase is currently in progress — anchor a phase start first (Actions → Edit phases &amp; days).
+          <template v-if="programComplete">
+            {{ person.fullName }}'s program is closed — cleared
+            <b>{{ person.record.clearedPhase }}</b>. The Phase Advancement Record is on
+            file in their documents; there is nothing further to advance.
+          </template>
+          <template v-else>
+            No phase is currently in progress — anchor a phase start first (Actions → Edit phases &amp; days).
+          </template>
         </div>
 
         <template v-else>
