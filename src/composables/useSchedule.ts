@@ -605,6 +605,9 @@ function applyRosterVisibility(): void {
 const level = ref<SchedLevel>('member')
 const loaded = ref(false)
 const loading = ref(false)
+/** When loadCore last finished — lets a revisit refresh silently
+ *  without stampeding when several components mount at once. */
+let lastCoreLoadAt = 0
 const loadError = ref<string | null>(null)
 const rangeStart = ref('')
 const rangeEnd = ref('')
@@ -859,6 +862,7 @@ async function loadCore(): Promise<void> {
   applyRosterVisibility()
   level.value = (lvlRes.data as SchedLevel) ?? 'member'
   loaded.value = true
+  lastCoreLoadAt = Date.now()
 }
 
 function seedDevStub(): void {
@@ -7242,7 +7246,20 @@ export function useSchedule() {
   const myUserId = computed(() => auth.appUser?.id ?? null)
 
   async function ensureLoaded() {
-    if (loaded.value || loading.value) return
+    if (loading.value) return
+    if (loaded.value) {
+      /* The module is a session singleton, so without this a pipeline
+         promotion made elsewhere in the app kept showing the old
+         credential until a hard reload (Justin, 2026-12-08: Marin
+         cleared P2, schedule still said P1). Refresh silently in the
+         background — throttled so several components mounting on one
+         page trigger a single reload. */
+      if (Date.now() - lastCoreLoadAt > 15_000) {
+        lastCoreLoadAt = Date.now()
+        void loadCore().catch(() => {})
+      }
+      return
+    }
     loading.value = true
     try {
       await loadCore()
