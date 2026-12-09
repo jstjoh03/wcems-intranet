@@ -327,3 +327,19 @@
     display: none !important;
   }
 }
+
+/* ── Mobile baseline for data tables (Justin, 2026-12-09) ─────────────
+   Several admin/report views render wide tables with no narrow-screen
+   layout, clipping columns off the right edge of a phone. Until each
+   gets a proper card layout, any table scrolls horizontally inside its
+   own box instead of breaking the page. Views that already reflow
+   their tables (e.g. the required-training roster's cards) override
+   display themselves and are unaffected. */
+@media (max-width: 767px) {
+  table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
