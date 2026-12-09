@@ -612,7 +612,7 @@ async function downloadRosterPdf() {
               {{ r.status === 'signed' ? (r.completion?.signedMethod === 'admin_marked' ? 'admin-marked' : 'signed') : r.status === 'in_progress' ? 'in progress' : 'not started' }}
               <span class="rtr-ctag">{{ r.status === 'signed' ? formatDate(r.completion?.completedAt ?? null) : r.status === 'in_progress' ? 'not signed' : 'required' }}</span>
             </td>
-            <td v-if="hasQuiz" class="rtr-cell" :class="{ 'rtr-cell--warn': r.completion?.quizScore == null }">
+            <td v-if="hasQuiz" class="rtr-cell rtr-cell--quiz" :class="{ 'rtr-cell--warn': r.completion?.quizScore == null }">
               <span class="rtr-cdot" :class="r.completion?.quizScore != null ? 'rtr-cdot--ok' : 'rtr-cdot--warn'"></span>
               {{ r.completion?.quizScore != null ? 'passed' : 'pending' }}
               <span class="rtr-ctag">{{ r.completion?.quizScore != null ? `${Math.round(Number(r.completion.quizScore))}%` : 'knowledge test' }}</span>
@@ -693,7 +693,7 @@ async function downloadRosterPdf() {
               {{ r.status === 'signed' ? (r.completion?.signedMethod === 'admin_marked' ? 'admin-marked' : 'signed') : r.status === 'in_progress' ? 'in progress' : 'not started' }}
               <span class="rtr-ctag">{{ r.status === 'signed' ? formatDate(r.completion?.completedAt ?? null) : r.status === 'in_progress' ? 'not signed' : 'required' }}</span>
             </td>
-            <td v-if="hasQuiz" class="rtr-cell" :class="{ 'rtr-cell--warn': r.completion?.quizScore == null }">
+            <td v-if="hasQuiz" class="rtr-cell rtr-cell--quiz" :class="{ 'rtr-cell--warn': r.completion?.quizScore == null }">
               <span class="rtr-cdot" :class="r.completion?.quizScore != null ? 'rtr-cdot--ok' : 'rtr-cdot--warn'"></span>
               {{ r.completion?.quizScore != null ? 'passed' : 'pending' }}
               <span class="rtr-ctag">{{ r.completion?.quizScore != null ? `${Math.round(Number(r.completion.quizScore))}%` : 'knowledge test' }}</span>
@@ -1247,12 +1247,16 @@ async function downloadRosterPdf() {
     border: none;
   }
 
-  /* Data rows become individual cards. */
+  /* Data rows become individual cards. Cells are addressed by CLASS,
+     not position — the quiz column only exists when the module has a
+     knowledge test, and the old nth-child map shoved status/quiz off
+     the right edge whenever it did (Justin, 2026-12-08, phone
+     screenshots). Card: name / status+quiz chips + required toggle /
+     meta / full-width action buttons. */
   .rtr-table tbody tr:not(.rtr-table__group) {
     display: grid;
-    grid-template-columns: auto auto 1fr auto;
-    grid-template-rows: auto auto;
-    gap: 8px 10px;
+    grid-template-columns: auto auto 1fr;
+    gap: 7px 10px;
     align-items: center;
     margin-bottom: 8px;
     padding: 12px 14px;
@@ -1261,56 +1265,72 @@ async function downloadRosterPdf() {
     background: var(--color-surface);
   }
 
-  /* td #1 — name spans the top-left up to (but not including) status. */
-  .rtr-table tbody tr:not(.rtr-table__group) td:nth-child(1) {
-    grid-column: 1 / 4;
-    grid-row: 1;
+  /* Name — the only unclassed cell — full top row. */
+  .rtr-table tbody tr:not(.rtr-table__group) td:not([class]) {
+    grid-column: 1 / -1;
     font-size: 14.5px;
     font-weight: 600;
     color: var(--color-ink);
   }
-  /* td #6 — status chip lands top-right. */
-  .rtr-table tbody tr:not(.rtr-table__group) td:nth-child(6) {
-    grid-column: 4;
-    grid-row: 1;
+
+  /* Status + quiz read as compact chips on their own row. */
+  .rtr-table tbody tr:not(.rtr-table__group) .rtr-cell {
+    font-size: 11px;
+    white-space: normal;
+  }
+  .rtr-table tbody tr:not(.rtr-table__group) .rtr-cell:not(.rtr-cell--quiz) {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .rtr-table tbody tr:not(.rtr-table__group) .rtr-cell--quiz {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .rtr-table tbody tr:not(.rtr-table__group) .rtr-table__req {
+    grid-column: 3;
+    grid-row: 2;
     justify-self: end;
-    text-align: right;
+    width: auto;
   }
 
-  /* td #2/#3 — shift + role pill into the meta strip on row 2. */
-  .rtr-table tbody tr:not(.rtr-table__group) td:nth-child(2),
-  .rtr-table tbody tr:not(.rtr-table__group) td:nth-child(3) {
-    grid-row: 2;
+  /* Shift + role meta strip; FT/PT cell is hidden (the section header
+     already says it). The three .rtr-table__small cells are shift,
+     role, FT/PT in order. */
+  .rtr-table tbody tr:not(.rtr-table__group) .rtr-table__small {
+    grid-row: 3;
     font-family: var(--font-mono);
     font-size: 11px;
     color: var(--color-muted);
     text-transform: capitalize;
     width: auto;
   }
-  .rtr-table tbody tr:not(.rtr-table__group) td:nth-child(2) {
+  /* nth-of-type counts ALL td siblings: shift/role/FT-PT are td 2/3/4. */
+  .rtr-table tbody tr:not(.rtr-table__group) td.rtr-table__small:nth-of-type(2) {
     grid-column: 1;
   }
-  .rtr-table tbody tr:not(.rtr-table__group) td:nth-child(3) {
+  .rtr-table tbody tr:not(.rtr-table__group) td.rtr-table__small:nth-of-type(3) {
     grid-column: 2;
   }
-  /* td #4 — FT/PT hidden; section header conveys it. */
-  .rtr-table tbody tr:not(.rtr-table__group) td:nth-child(4) {
+  .rtr-table tbody tr:not(.rtr-table__group) td.rtr-table__small:nth-of-type(4) {
     display: none;
   }
-  /* td #5 — required toggle. */
-  .rtr-table tbody tr:not(.rtr-table__group) td:nth-child(5) {
-    grid-column: 3;
-    grid-row: 2;
-    justify-self: end;
+
+  /* Action buttons: full-width row, side by side, honest tap targets. */
+  .rtr-table tbody tr:not(.rtr-table__group) .rtr-table__actions {
+    grid-column: 1 / -1;
+    grid-row: 4;
     width: auto;
+    text-align: left;
+    white-space: normal;
+    display: flex;
+    gap: 8px;
   }
-  /* td #7 — mark-complete button. */
-  .rtr-table tbody tr:not(.rtr-table__group) td:nth-child(7) {
-    grid-column: 4;
-    grid-row: 2;
-    justify-self: end;
-    width: auto;
-    text-align: right;
+  .rtr-table tbody tr:not(.rtr-table__group) .rtr-table__actions .rtr-mark {
+    flex: 1;
+    justify-content: center;
+  }
+  .rtr-table tbody tr:not(.rtr-table__group) .rtr-table__actions .rtr-mark + .rtr-mark {
+    margin-left: 0;
   }
 
   /* Tighten the required toggle so "Yes · override" doesn't wrap. */
