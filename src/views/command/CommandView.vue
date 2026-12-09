@@ -482,11 +482,11 @@ const todayLabel = new Date(`${today}T00:00:00`).toLocaleDateString('en-US', { w
               <thead><tr><th>Vehicle</th><th>Status</th><th>Location</th><th>Role</th><th>Notes</th></tr></thead>
               <tbody>
                 <tr v-for="f in fleetKnown" :key="f.label" :class="{ 'cmd__oos': f.status === 'oos' }">
-                  <td><b>{{ f.label }}</b></td>
-                  <td><span class="cmd__dot" :class="f.status === 'oos' ? 'cmd__dot--bad' : 'cmd__dot--ok'"></span> {{ f.status === 'oos' ? 'OOS' : 'In service' }}</td>
-                  <td>{{ f.location || '—' }}</td>
-                  <td class="cmd__rolecell">{{ f.role === 'main' ? 'Main' : f.role === 'reserve' ? 'Reserve' : '—' }}</td>
-                  <td>{{ f.notes || '' }}</td>
+                  <td class="cmd__c-veh"><b>{{ f.label }}</b></td>
+                  <td class="cmd__c-status"><span class="cmd__dot" :class="f.status === 'oos' ? 'cmd__dot--bad' : 'cmd__dot--ok'"></span> {{ f.status === 'oos' ? 'OOS' : 'In service' }}</td>
+                  <td class="cmd__c-loc">{{ f.location || '—' }}</td>
+                  <td class="cmd__rolecell cmd__c-role">{{ f.role === 'main' ? 'Main' : f.role === 'reserve' ? 'Reserve' : '—' }}</td>
+                  <td class="cmd__c-notes" v-if="f.notes">{{ f.notes }}</td>
                 </tr>
               </tbody>
             </table>
@@ -647,4 +647,63 @@ const todayLabel = new Date(`${today}T00:00:00`).toLocaleDateString('en-US', { w
 .cmd__rolecell { font-variant-numeric: tabular-nums; }
 .cmd__fleetcount { margin: 7px 0 0; font-size: 11.5px; color: var(--color-muted); font-weight: 600; }
 .cmd__chief { border: 1.5px solid var(--color-gold-500, #c9a227); border-radius: 11px; background: var(--color-surface); padding: 12px 14px; margin-top: 18px; font-size: 13px; }
+
+/* ── Phone: the fleet board reflows to vehicle cards (Justin,
+   2026-12-09 mobile pass #1) — vehicle + status, location + role,
+   notes only when present. */
+@media (max-width: 767px) {
+  .cmd__table,
+  .cmd__table tbody {
+    display: block;
+  }
+  .cmd__table thead {
+    display: none;
+  }
+  .cmd__table td {
+    display: block;
+    padding: 0;
+    border: none;
+  }
+  .cmd__table tbody tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 5px 10px;
+    align-items: center;
+    margin-bottom: 8px;
+    padding: 11px 13px;
+    border: 1px solid var(--color-line);
+    border-radius: 10px;
+    background: var(--color-surface);
+  }
+  .cmd__c-veh {
+    grid-column: 1;
+    grid-row: 1;
+    font-size: 14px;
+  }
+  .cmd__c-status {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    white-space: nowrap;
+  }
+  .cmd__c-loc {
+    grid-column: 1;
+    grid-row: 2;
+    font-size: 12px;
+    color: var(--color-muted);
+  }
+  .cmd__c-role {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
+    font-size: 12px;
+    color: var(--color-muted);
+  }
+  .cmd__c-notes {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    font-size: 12px;
+    color: var(--color-ink-soft);
+  }
+}
 </style>

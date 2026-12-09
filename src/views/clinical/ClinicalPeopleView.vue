@@ -157,7 +157,7 @@ function licText(p: PipelinePerson): { text: string; late: boolean } {
           </thead>
           <tbody>
             <tr v-for="p in rows" :key="p.userId" @click="open(p)">
-              <td>
+              <td class="cp__c-emp">
                 <span class="cp__avatar">{{ initials(p.fullName) }}</span>
                 <span class="cp__cell-name">
                   <span class="cp__name">{{ p.fullName }}</span>
@@ -168,12 +168,12 @@ function licText(p: PipelinePerson): { text: string; late: boolean } {
                   </span>
                 </span>
               </td>
-              <td class="cp__lvl">{{ p.record.certLevel }}</td>
-              <td>
+              <td class="cp__lvl cp__c-lvl">{{ p.record.certLevel }}</td>
+              <td class="cp__c-status">
                 <span class="cp__chip" :class="`cp__chip--${statusChip(p).kind}`">{{ statusChip(p).text }}</span>
               </td>
-              <td :class="{ 'cp__lic-late': licText(p).late }">{{ licText(p).text }}</td>
-              <td>
+              <td class="cp__c-lic" :class="{ 'cp__lic-late': licText(p).late }">{{ licText(p).text }}</td>
+              <td class="cp__c-att">
                 <span v-if="attentionChip(p)" class="cp__chip" :class="attentionChip(p)!.severity === 'due' ? 'cp__chip--due' : 'cp__chip--warn'">
                   {{ attentionChip(p)!.text }}
                 </span>
@@ -359,4 +359,67 @@ function licText(p: PipelinePerson): { text: string; late: boolean } {
   cursor: pointer;
 }
 .cp__excluded-link:hover { color: var(--color-ink); }
+
+/* ── Phone: each person becomes a tappable card (Justin, 2026-12-09
+   mobile pass #1) — name on top, level + status, license + attention. */
+@media (max-width: 767px) {
+  .cp__table,
+  .cp__table tbody {
+    display: block;
+  }
+  .cp__table thead {
+    display: none;
+  }
+  .cp__table td {
+    display: block;
+    padding: 0;
+    border: none;
+  }
+  .cp__table tbody tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px 10px;
+    align-items: center;
+    margin-bottom: 8px;
+    padding: 12px 14px;
+    border: 1px solid var(--color-line);
+    border-radius: 10px;
+    background: var(--color-surface);
+  }
+  .cp__c-emp {
+    grid-column: 1 / -1;
+  }
+  .cp__c-lvl {
+    grid-column: 1;
+    grid-row: 2;
+    width: auto;
+  }
+  .cp__c-status {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
+  }
+  .cp__c-lic {
+    grid-column: 1;
+    grid-row: 3;
+    font-size: 11.5px;
+    color: var(--color-muted);
+  }
+  .cp__c-lic::before {
+    content: 'License ';
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-muted-soft);
+  }
+  .cp__c-att {
+    grid-column: 2;
+    grid-row: 3;
+    justify-self: end;
+  }
+  .cp__noneRow {
+    padding: 14px 0 !important;
+  }
+}
 </style>

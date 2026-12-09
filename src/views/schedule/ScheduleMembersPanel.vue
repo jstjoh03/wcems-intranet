@@ -311,15 +311,15 @@ function credSourceLine(p: SchedPerson): string {
           <td class="mem__chevcell">
             <span class="mem__rowchev" :class="{ 'mem__rowchev--open': openId === p.id }" aria-hidden="true">▸</span>
           </td>
-          <td>
+          <td class="mem__c-name">
             <span class="mem__name mem__name--link">{{ p.fullName }}</span>
             <span v-if="p.title" class="mem__hint"> · {{ p.title }}</span>
             <span v-if="hiddenIds.has(p.id)" class="mem__hiddentag">hidden</span>
           </td>
-          <td class="mem__mut">{{ p.credential ?? '—' }}</td>
+          <td class="mem__mut mem__c-cred">{{ p.credential ?? '—' }}</td>
           <td class="mem__mut mem__num">{{ p.phone ?? '—' }}</td>
-          <td class="mem__mut">{{ employmentLabel(p) }}</td>
-          <td v-if="canManage">
+          <td class="mem__mut mem__c-empl">{{ employmentLabel(p) }}</td>
+          <td v-if="canManage" class="mem__c-acc">
             <span
               class="mem__lvl"
               :class="{ 'mem__lvl--none': effectiveLevel(p) === 'none', 'mem__lvl--el': !['member', 'none'].includes(effectiveLevel(p)) }"
@@ -895,5 +895,79 @@ function credSourceLine(p: SchedPerson): string {
   margin: 0.25rem 0 0;
   max-width: 260px;
   line-height: 1.35;
+}
+
+/* ── Phone: member rows become cards (Justin, 2026-12-09 mobile pass
+   #1) — chevron + name + access pill, then credential/employment,
+   then phone. The expanded detail stacks full-width (its grid is
+   already auto-fit). */
+@media (max-width: 767px) {
+  .mem__table,
+  .mem__table tbody {
+    display: block;
+  }
+  .mem__table > thead {
+    display: none;
+  }
+  .mem__table td {
+    display: block;
+    padding: 0;
+    border: none;
+  }
+  .mem__table tbody tr.mem__row {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 4px 10px;
+    align-items: center;
+    margin-bottom: 8px;
+    padding: 11px 13px;
+    border: 1px solid var(--color-line);
+    border-radius: 10px;
+    background: var(--color-surface);
+  }
+  .mem__chevcell {
+    grid-column: 1;
+    grid-row: 1 / 4;
+    align-self: center;
+    width: auto;
+  }
+  .mem__c-name {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .mem__c-acc {
+    grid-column: 3;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .mem__c-cred {
+    grid-column: 2;
+    grid-row: 2;
+    font-size: 11.5px;
+  }
+  .mem__c-empl {
+    grid-column: 3;
+    grid-row: 2;
+    justify-self: end;
+    font-size: 11.5px;
+  }
+  .mem__num {
+    grid-column: 2;
+    grid-row: 3;
+    font-size: 11.5px;
+  }
+  .mem__detailtr {
+    display: block;
+    margin: -4px 0 10px;
+  }
+  .mem__detailtr > td {
+    display: block;
+    padding: 0;
+  }
+  /* The nested notification matrix keeps the global scroll fallback. */
+  .mem__ntable {
+    display: block;
+    overflow-x: auto;
+  }
 }
 </style>
