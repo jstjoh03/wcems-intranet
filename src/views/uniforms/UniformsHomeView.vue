@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { ShoppingBag, Receipt, Clock, Shield, Check } from 'lucide-vue-next'
+import { ShoppingBag, Receipt, Clock, Shield, Check, Truck } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useUniforms, fmtMoney, fmtOrderDate } from '@/composables/useUniforms'
 
@@ -14,7 +14,26 @@ import { useUniforms, fmtMoney, fmtOrderDate } from '@/composables/useUniforms'
 
 const auth = useAuthStore()
 const uni = useUniforms()
-onMounted(() => uni.load())
+onMounted(async () => {
+  await uni.load()
+  await uni.loadSupervisorDeliveries()
+})
+
+/* Orders of mine that a supervisor is carrying — surface the confirm
+   button right on the landing page (flow v2, 2026-12-10). */
+const awaitingMyConfirm = computed(() =>
+  uni.myOrders.value.filter((o) => o.type === 'request' && o.picked_up_at && !o.delivery_confirmed_at),
+)
+const confirming = ref<string | null>(null)
+async function confirmReceipt(id: string) {
+  confirming.value = id
+  const err = await uni.confirmDelivery(id)
+  confirming.value = null
+  if (err) window.alert(err)
+}
+function fmtShort(iso: string | null | undefined): string {
+  return iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''
+}
 
 const usedPct = computed(() => {
   const a = uni.account.value
@@ -26,7 +45,8 @@ const recent = computed(() => uni.myOrders.value.slice(0, 4))
 const isUniformAdmin = computed(() => auth.isAdmin || !!uni.account.value?.is_admin)
 
 const STATUS_LABELS: Record<string, string> = {
-  pending: 'Pending', ordered: 'Ordered', received: 'Received', notified: 'Ready',
+  pending: 'Pending', ordered: 'Ordered', received: 'At admin', embroidery: 'Embroidery',
+  ready: 'Ready', out: 'Out for delivery', notified: 'Ready',
   delivered: 'Delivered', approved: 'Approved', issued: 'Paid', denied: 'Denied', cancelled: 'Cancelled',
 }
 </script>
@@ -54,6 +74,30 @@ const STATUS_LABELS: Record<string, string> = {
         Your login isn't linked to a uniform account yet, so you have no allowance of your own — the
         admin panel below still works.
       </div>
+
+      <!-- Deliveries waiting on MY confirmation (employee) -->
+      <section v-for="o in awaitingMyConfirm" :key="o.id" class="unh__confirm">
+        <Truck :size="17" class="unh__confirm-icon" />
+        <div class="unh__confirm-body">
+          <b>{{ o.picked_up_by || 'A supervisor' }}</b> picked up your uniform items on
+          {{ fmtShort(o.picked_up_at) }} and is bringing them to you.
+        </div>
+        <button type="button" class="unh__confirm-btn" :disabled="confirming === o.id" @click="confirmReceipt(o.id)">
+          <Check :size="14" /> {{ confirming === o.id ? 'Confirming…' : 'I received my items' }}
+        </button>
+      </section>
+
+      <!-- Deliveries I'M carrying as a supervisor -->
+      <section v-for="d in uni.supervisorDeliveries.value" :key="d.id" class="unh__confirm unh__confirm--sup">
+        <Truck :size="17" class="unh__confirm-icon" />
+        <div class="unh__confirm-body">
+          You picked up uniform items for <b>{{ d.account?.name || 'an employee' }}</b> on
+          {{ fmtShort(d.picked_up_at) }} — the order stays open under your name until it's confirmed delivered.
+        </div>
+        <button type="button" class="unh__confirm-btn" :disabled="confirming === d.id" @click="confirmReceipt(d.id)">
+          <Check :size="14" /> {{ confirming === d.id ? 'Confirming…' : 'I delivered the items' }}
+        </button>
+      </section>
 
       <!-- Balance -->
       <section v-if="uni.account.value" class="unh__balance">
@@ -148,6 +192,23 @@ const STATUS_LABELS: Record<string, string> = {
 .unh__patch { height: 56px; width: auto; flex-shrink: 0; }
 
 .unh__noacct { padding: 36px 0; text-align: center; color: var(--color-muted); font-size: 13.5px; }
+
+.unh__confirm {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  border: 1px solid color-mix(in oklab, #a8842c 45%, var(--color-surface));
+  border-left: 3px solid #a8842c; background: color-mix(in oklab, #a8842c 7%, var(--color-surface));
+  padding: 13px 16px; margin-bottom: 12px;
+}
+.unh__confirm--sup { border-color: color-mix(in oklab, #182644 35%, var(--color-surface)); border-left-color: #182644; background: color-mix(in oklab, #182644 5%, var(--color-surface)); }
+.unh__confirm-icon { color: #8a6a1d; flex-shrink: 0; }
+.unh__confirm--sup .unh__confirm-icon { color: #182644; }
+.unh__confirm-body { flex: 1; min-width: 220px; font-size: 13px; color: var(--color-ink-soft); line-height: 1.5; }
+.unh__confirm-body b { color: var(--color-ink); }
+.unh__confirm-btn {
+  display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12.5px; font-weight: 700;
+  color: #fff; background: #1d6b3a; border: none; border-radius: 7px; padding: 9px 14px; cursor: pointer;
+}
+.unh__confirm-btn:disabled { opacity: 0.6; cursor: default; }
 
 .unh__balance {
   display: flex; flex-wrap: wrap; gap: 20px 36px; align-items: center;

@@ -3,6 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import { RouterLink } from 'vue-router'
 import { ChevronDown, ExternalLink } from 'lucide-vue-next'
 import { useUniforms, fmtMoney, fmtOrderDate, type UniformOrder } from '@/composables/useUniforms'
+import UniformOrderTracker from '@/components/uniforms/UniformOrderTracker.vue'
 
 /**
  * Uniform order history (ported from the legacy PWA, 2026-12-02):
@@ -36,8 +37,17 @@ function confirmedTotal(o: UniformOrder): number {
   }, 0)
 }
 const STATUS_LABELS: Record<string, string> = {
-  pending: 'Pending', ordered: 'Ordered', received: 'Received', notified: 'Ready for pickup',
+  pending: 'Pending', ordered: 'Ordered', received: 'At admin', embroidery: 'At embroidery',
+  ready: 'Ready', out: 'Out for delivery', notified: 'Ready for pickup',
   delivered: 'Delivered', approved: 'Approved', issued: 'Paid', denied: 'Denied', cancelled: 'Cancelled',
+}
+
+const confirming = ref<string | null>(null)
+async function confirmReceipt(o: UniformOrder) {
+  confirming.value = o.id
+  const err = await uni.confirmDelivery(o.id)
+  confirming.value = null
+  if (err) window.alert(err)
 }
 </script>
 
@@ -77,6 +87,13 @@ const STATUS_LABELS: Record<string, string> = {
         </button>
 
         <div v-if="expandedId === o.id" class="uhs__body">
+          <UniformOrderTracker
+            v-if="o.type === 'request'"
+            :order="o"
+            :can-confirm="true"
+            :confirming="confirming === o.id"
+            @confirm="confirmReceipt(o)"
+          />
           <p v-if="o.denial_reason" class="uhs__denial">{{ o.denial_reason }}</p>
           <div v-for="i in o.uniform_order_items" :key="i.id" class="uhs__item">
             <div class="uhs__item-top">

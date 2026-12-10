@@ -45,6 +45,8 @@ export interface UniformOrderItem {
   delivered_at: string | null
   delivered_by: string | null
   delivery_method: string | null
+  /** 'galls' | 'office_embroidery' | 'office' — which lane this item moves through. */
+  fulfillment?: string
 }
 
 export interface UniformOrder {
@@ -69,6 +71,17 @@ export interface UniformOrder {
   follow_up_note?: string | null
   /** Galls confirmation number, entered by the admin once placed. */
   galls_order_no?: string | null
+  /* Flow v2 (Justin, 2026-12-10): over-allowance flag + admin override,
+     pickup accountability chain, and the employee's pickup preference. */
+  over_allowance?: boolean
+  over_amount?: number | null
+  override_mode?: string | null
+  pickup_preference?: string
+  picked_up_by?: string | null
+  picked_up_at?: string | null
+  picked_up_supervisor_user_id?: string | null
+  delivery_confirmed_at?: string | null
+  delivery_confirmed_by?: string | null
   uniform_order_items: UniformOrderItem[]
 }
 
@@ -84,6 +97,8 @@ export interface UniformApprovedItem {
   /** Company stock (undershirts, uniform polos): no charge, qty capped. */
   provided: boolean
   max_per_order: number | null
+  /** Fulfillment lane: 'galls' | 'office_embroidery' (polos) | 'office' (undershirts). */
+  fulfillment?: string | null
   /* Direct image_url column wins; else joined from uniform_catalog_cache by URL. */
   image_url?: string | null
   price?: number | null
@@ -177,8 +192,18 @@ const DEV_ORDERS: UniformOrder[] = [
   },
 ]
 
+export interface SupervisorDelivery {
+  id: string
+  picked_up_by: string | null
+  picked_up_at: string | null
+  delivery_confirmed_at: string | null
+  account: { name: string } | null
+  uniform_order_items: Array<Pick<UniformOrderItem, 'item_name' | 'size' | 'qty' | 'status'>>
+}
+
 /* ── Singleton state ──────────────────────────────────────────────── */
 const account = ref<UniformAccount | null>(null)
+const supervisorDeliveries = ref<SupervisorDelivery[]>([])
 const approvedItems = ref<UniformApprovedItem[]>([])
 const catalog = ref<UniformCatalogItem[]>([])
 const myOrders = ref<UniformOrder[]>([])
@@ -189,9 +214,12 @@ let loadPromise: Promise<void> | null = null
 const ORDER_SELECT = `
   id, account_id, type, status, receipt_path, notes, denial_reason, balance_deducted,
   reimbursement_issued_at, reimbursement_issued_by, reimbursement_method, created_at,
+  over_allowance, over_amount, override_mode, pickup_preference,
+  picked_up_by, picked_up_at, picked_up_supervisor_user_id,
+  delivery_confirmed_at, delivery_confirmed_by,
   uniform_order_items (
     id, order_id, item_name, item_url, size, qty, amount, final_price, tracking_number,
-    status, denial_reason, is_jacket, is_provided, jacket_benefit,
+    status, denial_reason, is_jacket, is_provided, jacket_benefit, fulfillment,
     notified_at, notified_by, delivered_at, delivered_by, delivery_method
   )
 `
@@ -200,7 +228,7 @@ async function loadShared() {
   const [{ data: items }, { data: cat }] = await Promise.all([
     supabase
       .from('uniform_approved_items')
-      .select('id, name, item_url, price_note, notes, category, sort, active, provided, max_per_order, image_url')
+      .select('id, name, item_url, price_note, notes, category, sort, active, provided, max_per_order, image_url, fulfillment')
       .eq('active', true)
       .order('sort')
       .order('name'),
@@ -284,10 +312,13 @@ export function useUniforms() {
     await loadMine()
   }
 
-  /** Submit a Galls request. Items carry name/url/size/qty/is_jacket. */
+  /** Submit a Galls request. Items carry name/url/size/qty/is_jacket.
+   *  opts (flow v2): over-allowance flag + estimated shortfall at submit
+   *  time, and the employee's pickup preference. */
   async function submitOrder(
-    items: Array<{ item_name: string; item_url: string | null; size: string | null; qty: number; is_jacket: boolean; is_provided: boolean }>,
+    items: Array<{ item_name: string; item_url: string | null; size: string | null; qty: number; is_jacket: boolean; is_provided: boolean; fulfillment?: string }>,
     notes: string,
+    opts?: { overAllowance?: boolean; overAmount?: number; pickupPreference?: 'supervisor' | 'self' },
   ): Promise<string | null> {
     if (auth.usingDevStub) {
       const o: UniformOrder = {
@@ -308,7 +339,12 @@ export function useUniforms() {
     if (!account.value) return 'No uniform account found for your login — check with admin.'
     const { data: order, error } = await supabase
       .from('uniform_orders')
-      .insert({ account_id: account.value.id, type: 'request', status: 'pending', notes: notes.trim() || null })
+      .insert({
+        account_id: account.value.id, type: 'request', status: 'pending', notes: notes.trim() || null,
+        over_allowance: !!opts?.overAllowance,
+        over_amount: opts?.overAllowance ? Math.round((opts?.overAmount ?? 0) * 100) / 100 : null,
+        pickup_preference: opts?.pickupPreference ?? 'supervisor',
+      })
       .select('id')
       .single()
     if (error || !order) return 'Could not submit the order. Try again.'
@@ -321,6 +357,7 @@ export function useUniforms() {
         qty: it.qty,
         is_jacket: it.is_jacket,
         is_provided: it.is_provided,
+        fulfillment: it.fulfillment ?? 'galls',
         status: 'pending',
       })),
     )
@@ -406,15 +443,52 @@ export function useUniforms() {
     return data as UnfurlResult
   }
 
+  /** Confirm a picked-up order made it to the employee (employee, the
+   *  named supervisor, or admin — the DB function checks who you are). */
+  async function confirmDelivery(orderId: string): Promise<string | null> {
+    if (auth.usingDevStub) {
+      const o = myOrders.value.find((x) => x.id === orderId)
+      if (o) {
+        o.delivery_confirmed_at = new Date().toISOString()
+        o.status = 'delivered'
+        for (const i of o.uniform_order_items) if (i.status === 'out') i.status = 'delivered'
+      }
+      return null
+    }
+    const { error } = await supabase.rpc('uniform_confirm_delivery', { p_order_id: orderId })
+    if (error) return 'Could not confirm — reload and try again.'
+    await refreshMine()
+    await loadSupervisorDeliveries()
+    return null
+  }
+
+  /** Deliveries the signed-in user picked up as a supervisor and has not
+   *  yet confirmed handing off. */
+  async function loadSupervisorDeliveries() {
+    if (auth.usingDevStub) return
+    const uid = auth.appUser?.id
+    if (!uid) return
+    const { data } = await supabase
+      .from('uniform_orders')
+      .select(`id, picked_up_by, picked_up_at, delivery_confirmed_at,
+               account:uniform_accounts (name),
+               uniform_order_items (item_name, size, qty, status)`)
+      .eq('picked_up_supervisor_user_id', uid)
+      .is('delivery_confirmed_at', null)
+      .order('picked_up_at', { ascending: false })
+    supervisorDeliveries.value = (data ?? []) as unknown as SupervisorDelivery[]
+  }
+
   const jacketBenefitAvailable = computed(() => !!account.value && !account.value.jacket_benefit_used_at)
   const usedAmount = computed(() =>
     account.value ? Math.max(0, account.value.annual_allowance - account.value.current_balance) : 0,
   )
 
   return {
-    account, approvedItems, catalog, myOrders, myRequests, ready,
+    account, approvedItems, catalog, myOrders, myRequests, ready, supervisorDeliveries,
     jacketBenefitAvailable, usedAmount,
     load, refreshMine, submitOrder, submitReimbursement, submitItemRequest, unfurl,
+    confirmDelivery, loadSupervisorDeliveries,
   }
 }
 

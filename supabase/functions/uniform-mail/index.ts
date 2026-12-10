@@ -168,7 +168,7 @@ Deno.serve(async (req: Request) => {
   } catch {
     return new Response('Invalid JSON', { status: 400 })
   }
-  if (!id || !['order', 'item_request'].includes(kind)) return new Response('Bad payload', { status: 400 })
+  if (!id || !['order', 'item_request', 'pickup', 'override'].includes(kind)) return new Response('Bad payload', { status: 400 })
 
   const supabase = createClient(SUPABASE_URL, SERVICE_ROLE_KEY)
   const tok = await graphToken()
@@ -224,6 +224,82 @@ Deno.serve(async (req: Request) => {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     })
+  }
+
+  // ── Picked up by a supervisor: notify employee + supervisor ────────
+  if (kind === 'pickup') {
+    const { data: o } = await supabase
+      .from('uniform_orders')
+      .select('id, picked_up_by, picked_up_at, picked_up_supervisor_user_id, delivery_confirmed_at, account:uniform_accounts(id, name, email)')
+      .eq('id', id)
+      .maybeSingle()
+    if (!o || o.delivery_confirmed_at) return new Response('nothing to send', { status: 200 })
+    const { data: its } = await supabase
+      .from('uniform_order_items').select('item_name, size, qty').eq('order_id', id).eq('status', 'out')
+    const list = (its ?? [])
+      .map((i) => row('ITEM', `${esc(i.item_name)} <span style="font-weight:400;color:#273142;">&nbsp;&middot;&nbsp; Size ${esc(i.size || '—')} &middot; Qty ${esc(i.qty ?? 1)}</span>`))
+      .join('')
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const acct2 = (o as any).account ?? {}
+    let supEmail: string | null = null
+    if (o.picked_up_supervisor_user_id) {
+      const { data: sup } = await supabase.from('app_users').select('email').eq('id', o.picked_up_supervisor_user_id).maybeSingle()
+      supEmail = sup?.email ?? null
+    }
+    let mailed = 0
+    if (acct2.email) {
+      const html = shell(
+        'Your Uniform Items Are On The Way',
+        `${kicker('OUT FOR DELIVERY')}
+        <p style="margin:0;"><b>${esc(o.picked_up_by ?? 'Your supervisor')}</b> picked up your uniform items from EMS Admin on ${fmtWhen(o.picked_up_at)} and will deliver them to you on shift.</p>
+        ${card(list + row('PICKED UP BY', esc(o.picked_up_by ?? '—'), true))}
+        <p style="margin:0 0 16px;">Once the items are in your hands, confirm below so the order can close out.</p>
+        ${goldBtn('I RECEIVED MY ITEMS — CONFIRM', `${PORTAL}/uniforms`)}`,
+      )
+      if (await sendMail(tok, [acct2.email], [], `Your uniform items are out for delivery`, html)) mailed++
+    }
+    if (supEmail) {
+      const html = shell(
+        'Uniform Delivery In Your Hands',
+        `${kicker('DELIVERY ACCOUNTABILITY')}
+        <p style="margin:0;">You picked up uniform items for <b>${esc(acct2.name ?? 'an employee')}</b> from EMS Admin on ${fmtWhen(o.picked_up_at)}.</p>
+        ${card(list)}
+        <p style="margin:0 0 16px;">After you hand them off, either you or ${esc(acct2.name ?? 'the employee')} can confirm the delivery — until then the order stays open under your name.</p>
+        ${goldBtn('I DELIVERED THE ITEMS — CONFIRM', `${PORTAL}/uniforms`)}`,
+      )
+      if (await sendMail(tok, [supEmail], [], `Uniform delivery for ${acct2.name ?? 'an employee'} — confirm when handed off`, html)) mailed++
+    }
+    return new Response(JSON.stringify({ mailed }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }
+
+  // ── Over-allowance override: tell the employee exactly what happened
+  if (kind === 'override') {
+    const { data: o } = await supabase
+      .from('uniform_orders')
+      .select('id, override_mode, over_amount, account:uniform_accounts(id, name, email, current_balance)')
+      .eq('id', id)
+      .maybeSingle()
+    if (!o) return new Response('Not found', { status: 404 })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const acct3 = (o as any).account ?? {}
+    if (!acct3.email) return new Response('no employee email', { status: 200 })
+    const overAmt = money(o.over_amount)
+    const explain =
+      o.override_mode === 'carry_negative'
+        ? `Your remaining allowance did not cover the full cost, and admin approved the order anyway. ` +
+          `<b>Your allowance balance is now -$${overAmt}</b> — the shortfall carries forward and comes out of your next allowance year.`
+        : `Your remaining allowance did not cover the full cost, and admin approved the order anyway. ` +
+          `<b>Your allowance was deducted to $0.00, and the remaining $${overAmt} is recorded as owed outside your allowance.</b> ` +
+          `Admin will follow up with you on how the difference is being handled.`
+    const html = shell(
+      'Your Uniform Order Was Approved Over Allowance',
+      `${kicker('ALLOWANCE NOTICE')}
+      <p style="margin:0 0 14px;">${explain}</p>
+      ${card(row('CURRENT ALLOWANCE BALANCE', `$${money(acct3.current_balance)}`, true))}
+      <p style="margin:0;color:${MUTED};font-size:12.5px;">Questions about this adjustment? Email laurel.vandagriff@wallercountyems.com or justin.stjohn@wallercountyems.com.</p>`,
+    )
+    const ok = await sendMail(tok, [acct3.email], [JUSTIN], `Uniform order approved — allowance notice`, html)
+    return new Response(JSON.stringify({ mailed: Number(ok) }), { status: 200, headers: { 'Content-Type': 'application/json' } })
   }
 
   // ── Order submitted (Galls request or reimbursement) ───────────────

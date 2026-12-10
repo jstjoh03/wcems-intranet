@@ -219,6 +219,22 @@ const balanceAfter = computed(() => {
 const triedSubmit = ref(false)
 const lineInvalid = (i: CartItem) => !i.size.trim() || !(Number(i.qty) >= 1)
 
+/* ── Flow v2 (Justin, 2026-12-10) ─────────────────────────────────── */
+/** How the employee wants the order to reach them. */
+const pickupPreference = ref<'supervisor' | 'self'>('supervisor')
+/** Over-allowance: the modal with explicit, self-describing buttons —
+ *  never an OK/Cancel pair whose meanings have to be read first. */
+const showOverModal = ref(false)
+const overShort = computed(() => (balanceAfter.value !== null && balanceAfter.value < 0 ? Math.abs(balanceAfter.value) : 0))
+
+/** Fulfillment lane from the approved list; anything else is Galls. */
+function fulfillmentFor(i: CartItem): string {
+  const hit = uni.approvedItems.value.find(
+    (a) => a.name === i.item_name && (a.item_url ?? null) === (i.item_url ?? null),
+  )
+  return hit?.fulfillment ?? (i.is_provided ? 'office' : 'galls')
+}
+
 async function submit() {
   if (!cart.value.length || submitting.value) return
   if (cart.value.some(lineInvalid)) {
@@ -226,11 +242,26 @@ async function submit() {
     submitError.value = 'Enter a size and quantity for every item before submitting.'
     return
   }
+  /* The estimate says this will overdraw the allowance: stop and ask how
+     to proceed with explicit choices (trim the cart / submit flagged). */
+  if (overShort.value > 0) {
+    showOverModal.value = true
+    return
+  }
+  await doSubmit(false)
+}
+
+async function doSubmit(flagged: boolean) {
+  showOverModal.value = false
   submitting.value = true
   submitError.value = ''
   const err = await uni.submitOrder(
-    cart.value.map((i) => ({ item_name: i.item_name, item_url: i.item_url, size: i.size.trim(), qty: i.qty, is_jacket: i.is_jacket, is_provided: i.is_provided })),
+    cart.value.map((i) => ({
+      item_name: i.item_name, item_url: i.item_url, size: i.size.trim(), qty: i.qty,
+      is_jacket: i.is_jacket, is_provided: i.is_provided, fulfillment: fulfillmentFor(i),
+    })),
     notes.value,
+    { overAllowance: flagged, overAmount: flagged ? overShort.value : 0, pickupPreference: pickupPreference.value },
   )
   submitting.value = false
   if (err) { submitError.value = err; return }
@@ -435,9 +466,21 @@ async function sendItemRequest() {
               <b>${{ fmtMoney(balanceAfter!) }}</b>
             </span>
             <span v-if="balanceAfter !== null && balanceAfter < 0" class="ush__cart-balance-warn">
-              This looks like more than your remaining allowance — balances can't go negative, so admin can only order what your balance covers.
+              This estimate is about ${{ fmtMoney(overShort) }} more than your remaining allowance.
+              You can still submit — the order will be flagged, and admin decides whether to approve it over the allowance.
             </span>
           </div>
+          <fieldset class="ush__pickup">
+            <legend class="ush__pickup-legend">How should your items get to you once they're ready?</legend>
+            <label class="ush__pickup-opt" :class="{ 'ush__pickup-opt--on': pickupPreference === 'supervisor' }">
+              <input v-model="pickupPreference" type="radio" value="supervisor" />
+              <span><b>Shift supervisor delivers</b> — your supervisor picks them up from admin and brings them on shift</span>
+            </label>
+            <label class="ush__pickup-opt" :class="{ 'ush__pickup-opt--on': pickupPreference === 'self' }">
+              <input v-model="pickupPreference" type="radio" value="self" />
+              <span><b>I'll pick them up at EMS Admin</b> — you'll be notified when they're ready</span>
+            </label>
+          </fieldset>
           <textarea v-model="notes" class="ush__textarea" rows="2" placeholder="Notes for admin — color preference, urgency… (optional)"></textarea>
           <p v-if="submitError" class="ush__error">{{ submitError }}</p>
           <button type="button" class="ush__btn ush__btn--primary ush__btn--full" :disabled="submitting" @click="submit">
@@ -447,6 +490,27 @@ async function sendItemRequest() {
           <p class="ush__footnote">Your balance isn't touched until admin confirms pricing on each item.</p>
         </template>
       </section>
+
+      <!-- Over-allowance choice: explicit buttons, each stating its action -->
+      <div v-if="showOverModal" class="ush__modal-scrim" @click.self="showOverModal = false">
+        <div class="ush__modal" role="dialog" aria-modal="true" aria-label="Order exceeds your allowance">
+          <h3 class="ush__modal-title">This order is over your allowance</h3>
+          <p class="ush__modal-body">
+            The estimate is about <b>${{ fmtMoney(overShort) }} more</b> than your remaining allowance
+            of <b>${{ fmtMoney(uni.account.value?.current_balance ?? 0) }}</b>. Balances can't go negative
+            on their own — an over-allowance order only moves forward if admin specifically approves it,
+            and you'd be notified exactly how the difference is handled.
+          </p>
+          <div class="ush__modal-actions">
+            <button type="button" class="ush__btn ush__btn--full" @click="showOverModal = false">
+              Go back and adjust my cart
+            </button>
+            <button type="button" class="ush__btn ush__btn--primary ush__btn--full" :disabled="submitting" @click="doSubmit(true)">
+              Submit anyway — flag for admin review
+            </button>
+          </div>
+        </div>
+      </div>
 
       <!-- Request an item be added -->
       <section class="ush__section ush__reqadd">
@@ -656,6 +720,25 @@ async function sendItemRequest() {
 .ush__cart-balance--neg { border-color: #c48a8a; background: oklch(0.97 0.025 20); }
 .ush__cart-balance--neg .ush__cart-balance-row b { color: #8a2b2b; }
 .ush__cart-balance-warn { font-size: 11px; font-weight: 650; color: #8a2b2b; line-height: 1.4; }
+
+.ush__pickup { border: 1px solid var(--color-line); border-radius: 8px; padding: 10px 12px 12px; margin: 10px 0 0; }
+.ush__pickup-legend { font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--color-muted); padding: 0 4px; }
+.ush__pickup-opt {
+  display: flex; align-items: flex-start; gap: 9px; padding: 8px 9px; border-radius: 7px;
+  font-size: 12.5px; color: var(--color-ink-soft); line-height: 1.45; cursor: pointer;
+}
+.ush__pickup-opt input { margin-top: 2px; accent-color: #182644; }
+.ush__pickup-opt--on { background: color-mix(in oklab, #182644 6%, var(--color-surface)); }
+.ush__pickup-opt b { color: var(--color-ink); }
+
+.ush__modal-scrim {
+  position: fixed; inset: 0; z-index: 70; background: rgb(14 18 27 / 0.5);
+  display: flex; align-items: center; justify-content: center; padding: 18px;
+}
+.ush__modal { background: var(--color-surface); border-radius: 12px; max-width: 440px; width: 100%; padding: 22px 22px 18px; box-shadow: var(--shadow-lg, 0 18px 50px rgb(0 0 0 / 0.3)); }
+.ush__modal-title { margin: 0 0 10px; font-size: 16.5px; color: var(--color-ink); }
+.ush__modal-body { margin: 0 0 16px; font-size: 13.5px; line-height: 1.55; color: var(--color-ink-soft); }
+.ush__modal-actions { display: flex; flex-direction: column; gap: 8px; }
 .ush__error { margin-top: 8px; font-size: 12.5px; color: #8a2b2b; }
 
 .ush__reqadd { border-top: 1px solid var(--color-line-soft); padding-top: 8px; }

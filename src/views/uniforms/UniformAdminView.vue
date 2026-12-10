@@ -52,13 +52,55 @@ const ORDER_SELECT = `
   id, account_id, type, status, receipt_path, notes, denial_reason, balance_deducted,
   reimbursement_issued_at, reimbursement_issued_by, reimbursement_method, created_at,
   status_changed_at, followed_up_at, follow_up_note, galls_order_no,
+  over_allowance, over_amount, override_mode, pickup_preference,
+  picked_up_by, picked_up_at, picked_up_supervisor_user_id,
+  delivery_confirmed_at, delivery_confirmed_by,
   account:uniform_accounts (id, name, email, current_balance, jacket_benefit_used_at),
   uniform_order_items (
     id, order_id, item_name, item_url, size, qty, amount, final_price, tracking_number,
-    status, denial_reason, is_jacket, is_provided, jacket_benefit,
+    status, denial_reason, is_jacket, is_provided, jacket_benefit, fulfillment,
     notified_at, notified_by, delivered_at, delivered_by, delivery_method
   )
 `
+
+/* ── Flow v2 roles (Justin, 2026-12-10): reimbursements are edited only
+   by Accounting (uniform_accounting: Rhonda Becvar, Tori Bell); uniform
+   admins keep read-only visibility on them. ─────────────────────────── */
+const isAccounting = ref(false)
+const supervisors = ref<Array<{ id: string; full_name: string }>>([])
+async function loadFlowRoles() {
+  if (auth.usingDevStub) { isAccounting.value = true; supervisors.value = [{ id: 'dev-sup', full_name: 'Dev Supervisor' }]; return }
+  const uid = auth.appUser?.id
+  const [{ data: acctRow }, { data: sups }] = await Promise.all([
+    uid ? supabase.from('uniform_accounting').select('user_id').eq('user_id', uid).maybeSingle() : Promise.resolve({ data: null }),
+    supabase.from('app_users').select('id, full_name').eq('role', 'supervisor').eq('active', true).order('full_name'),
+  ])
+  isAccounting.value = !!acctRow
+  supervisors.value = (sups ?? []) as Array<{ id: string; full_name: string }>
+}
+
+/* ── Explicit-choice modal (Justin, 2026-12-10): every destructive or
+   two-way decision uses buttons that state exactly what they do —
+   never an OK/Cancel pair whose meanings live in the message text. ── */
+interface Choice {
+  title: string
+  body: string
+  buttons: Array<{ label: string; kind?: 'primary' | 'danger' | 'plain'; run: () => void | Promise<void> }>
+}
+const choice = ref<Choice | null>(null)
+function openChoice(c: Choice) { choice.value = c }
+function closeChoice() { choice.value = null }
+async function runChoice(b: Choice['buttons'][number]) {
+  await b.run()
+  closeChoice()
+}
+
+/** Reader-facing wording for the new flow statuses. */
+const STATUS_LABEL: Record<string, string> = {
+  received: 'at admin', embroidery: 'embroidery', ready: 'ready for pickup',
+  out: 'out for delivery', notified: 'notified',
+}
+const statusLabel = (s: string) => STATUS_LABEL[s] ?? s
 
 async function loadAdmin() {
   if (auth.usingDevStub) {
@@ -97,7 +139,7 @@ async function loadAdmin() {
 }
 onMounted(async () => {
   await uni.load()
-  await loadAdmin()
+  await Promise.all([loadAdmin(), loadFlowRoles()])
 })
 
 /* ── Orders tab: a work queue, not a pile ─────────────────────────────
@@ -127,7 +169,7 @@ function isFinal(i: UniformOrderItem) { return FINAL.includes(i.status) }
 
 /** Days an order may sit in a status before the queue asks about it. */
 const STALE_DAYS: Record<string, number> = {
-  pending: 7, ordered: 21, received: 7, notified: 14, approved: 14,
+  pending: 7, ordered: 21, received: 7, embroidery: 14, ready: 7, out: 7, notified: 14, approved: 14,
 }
 const FOLLOWUP_SNOOZE_DAYS = 14
 function daysSince(iso: string | null | undefined): number {
@@ -140,14 +182,21 @@ function statusAnchor(o: AdminOrder): string {
 /** The admin's next move on this order — null means nothing to do. */
 function nextStep(o: AdminOrder): string | null {
   if (o.type === 'reimbursement') {
-    if (o.status === 'pending') return 'Review the receipt'
-    if (o.status === 'approved') return 'Issue the payment'
+    if (o.status === 'pending') return isAccounting.value ? 'Review the receipt' : 'Waiting on Accounting'
+    if (o.status === 'approved') return isAccounting.value ? 'Issue the payment' : 'Waiting on Accounting'
     return null
   }
   const open = o.uniform_order_items.filter((i) => !isFinal(i))
-  if (open.some((i) => i.status === 'pending')) return 'Price it & place the order'
-  if (open.some((i) => i.status === 'received')) return 'Notify the employee'
+  const lane = (i: UniformOrderItem) => i.fulfillment ?? (i.is_provided ? 'office' : 'galls')
+  if (open.some((i) => i.status === 'pending' && lane(i) === 'galls')) {
+    return o.over_allowance && !o.override_mode ? 'Over allowance — review & decide' : 'Price it & place the order'
+  }
+  if (open.some((i) => i.status === 'pending')) return 'Start the stock items'
+  if (open.some((i) => i.status === 'received')) return 'Embroidery or ready?'
+  if (open.some((i) => i.status === 'embroidery')) return 'Mark back from embroidery'
   if (open.some((i) => i.status === 'notified')) return 'Hand off & mark delivered'
+  if (open.some((i) => i.status === 'ready')) return 'Hand off for delivery'
+  if (o.picked_up_at && !o.delivery_confirmed_at) return null /* waiting on confirmation */
   return null
 }
 function bucketOf(o: AdminOrder): 'action' | 'waiting' | 'archived' {
@@ -194,7 +243,7 @@ function matchesSearch(o: AdminOrder): boolean {
 type SortMode = 'oldest' | 'newest' | 'status' | 'employee'
 const sortMode = ref<SortMode>('oldest')
 const STATUS_RANK: Record<string, number> = {
-  pending: 0, approved: 1, received: 2, notified: 3, ordered: 4,
+  pending: 0, approved: 1, received: 2, embroidery: 3, ready: 3, notified: 3, out: 4, ordered: 4,
   delivered: 5, issued: 6, denied: 7, cancelled: 8,
 }
 const COMPARATORS: Record<SortMode, (a: AdminOrder, b: AdminOrder) => number> = {
@@ -313,16 +362,19 @@ async function uploadOrderReceipt(o: AdminOrder, e: Event) {
   }
 }
 
-/* Order status derived from its items — identical to the legacy rules. */
+/* Order status derived from its items — slowest open lane wins. */
 async function syncOrderStatus(o: AdminOrder) {
   const items = o.uniform_order_items
   let s = o.status
   const all = (st: string[]) => items.every((i) => st.includes(i.status))
+  const FINALS = ['delivered', 'denied', 'cancelled']
   if (items.every((i) => i.status === 'delivered')) s = 'delivered'
-  else if (all(['delivered', 'denied', 'cancelled'])) s = 'delivered'
-  else if (all(['notified', 'delivered', 'denied', 'cancelled'])) s = 'notified'
-  else if (all(['received', 'notified', 'delivered', 'denied', 'cancelled'])) s = 'received'
-  else if (items.some((i) => ['ordered', 'received', 'notified', 'delivered'].includes(i.status))) s = 'ordered'
+  else if (all(FINALS)) s = 'delivered'
+  else if (all(['out', ...FINALS])) s = 'out'
+  else if (all(['ready', 'out', 'notified', ...FINALS])) s = 'ready'
+  else if (all(['embroidery', 'ready', 'out', 'notified', ...FINALS])) s = 'embroidery'
+  else if (all(['received', 'embroidery', 'ready', 'out', 'notified', ...FINALS])) s = 'received'
+  else if (items.some((i) => ['ordered', 'received', 'embroidery', 'ready', 'out', 'notified', 'delivered'].includes(i.status))) s = 'ordered'
   else if (all(['denied', 'cancelled'])) s = 'denied'
   if (s !== o.status) {
     o.status = s
@@ -356,6 +408,11 @@ function orderDeduct(o: AdminOrder, i: UniformOrderItem): number | null {
   return useBenefit ? Math.round((price / 2) * 100) / 100 : price
 }
 
+/** The item's fulfillment lane (legacy rows fall back on is_provided). */
+function laneOf(i: UniformOrderItem): string {
+  return i.fulfillment ?? (i.is_provided ? 'office' : 'galls')
+}
+
 async function markOrdered(o: AdminOrder, i: UniformOrderItem) {
   const edit = itemEdits[i.id]
   const price = parseFloat(edit.final_price)
@@ -363,32 +420,73 @@ async function markOrdered(o: AdminOrder, i: UniformOrderItem) {
     window.alert('Enter the final price before marking as ordered.')
     return
   }
+  const useBenefit = !!(edit.jacket_benefit && i.is_jacket && !o.account?.jacket_benefit_used_at)
+  const deduct = useBenefit ? Math.round((price / 2) * 100) / 100 : price
+  const before = Number(o.account?.current_balance ?? 0)
+  /* Over allowance: admin decides explicitly how the overage is handled.
+     Two self-describing buttons — the ledger and the employee notice
+     both follow exactly the one chosen (Justin, 2026-12-10). */
+  if (o.account && before - deduct < 0) {
+    const short = Math.round((deduct - before) * 100) / 100
+    openChoice({
+      title: `Over allowance — ${o.account.name}`,
+      body:
+        `This deduction is $${fmtMoney(deduct)}, but ${o.account.name} has $${fmtMoney(before)} left. ` +
+        `Ordering it needs an explicit decision on the extra $${fmtMoney(short)}. ` +
+        `The employee is emailed exactly what you choose.`,
+      buttons: [
+        {
+          label: `Order it — carry -$${fmtMoney(short)} into next year's allowance`,
+          kind: 'primary',
+          run: () => orderItem(o, i, price, useBenefit, deduct, { mode: 'carry_negative', short }),
+        },
+        {
+          label: `Order it — deduct to $0 and record $${fmtMoney(short)} owed outside the allowance`,
+          kind: 'primary',
+          run: () => orderItem(o, i, price, useBenefit, Math.min(deduct, before), { mode: 'zero_out', short }),
+        },
+        { label: 'Go back — don’t order yet', kind: 'plain', run: () => {} },
+      ],
+    })
+    return
+  }
+  await orderItem(o, i, price, useBenefit, deduct, null)
+}
+
+async function orderItem(
+  o: AdminOrder, i: UniformOrderItem, price: number, useBenefit: boolean, deduct: number,
+  override: { mode: 'carry_negative' | 'zero_out'; short: number } | null,
+) {
+  closeChoice()
+  const edit = itemEdits[i.id]
   savingItem.value = i.id
   try {
-    const useBenefit = !!(edit.jacket_benefit && i.is_jacket && !o.account?.jacket_benefit_used_at)
-    const deduct = useBenefit ? Math.round((price / 2) * 100) / 100 : price
-    /* Allowances can't go negative (Justin, 2026-12-08) — the DB RPC
-       refuses too; this stop keeps the item from getting half-saved. */
-    const before = Number(o.account?.current_balance ?? 0)
-    if (o.account && before - deduct < 0) {
-      window.alert(
-        `Not enough allowance — ${o.account.name} has $${fmtMoney(before)} and this would deduct ` +
-          `$${fmtMoney(deduct)} (balance would land at -$${fmtMoney(deduct - before)}). ` +
-          `Balances can't go negative: deny the item, or adjust the balance first on the Employees tab.`,
-      )
-      savingItem.value = null
-      return
-    }
     if (!auth.usingDevStub) {
       const { error } = await supabase
         .from('uniform_order_items')
         .update({ status: 'ordered', final_price: price, tracking_number: edit.tracking_number || null, jacket_benefit: useBenefit })
         .eq('id', i.id)
       if (error) throw error
-      const note = useBenefit
-        ? `Galls order — ${i.item_name} (first jacket: company covered $${(price - deduct).toFixed(2)} of $${price.toFixed(2)})`
-        : `Galls order — ${i.item_name}`
-      if (!(await applyTx(o.account_id, deduct, 'debit', note, o.id, i.id))) throw new Error('tx failed')
+      const note = override
+        ? `Galls order — ${i.item_name} (admin override: ${override.mode === 'carry_negative' ? `balance carried -$${override.short.toFixed(2)}` : `deducted to $0; $${override.short.toFixed(2)} owed outside allowance`} by ${adminName.value || 'admin'})`
+        : useBenefit
+          ? `Galls order — ${i.item_name} (first jacket: company covered $${(price - deduct).toFixed(2)} of $${price.toFixed(2)})`
+          : `Galls order — ${i.item_name}`
+      if (deduct > 0) {
+        const { error: txErr } = await supabase.rpc('uniform_apply_transaction', {
+          p_account_id: o.account_id, p_amount: deduct, p_type: 'debit', p_note: note,
+          p_order_id: o.id, p_line_item_id: i.id,
+          p_allow_negative: override?.mode === 'carry_negative',
+        })
+        if (txErr) throw txErr
+      }
+      if (override) {
+        await supabase.from('uniform_orders').update({
+          override_mode: override.mode, over_amount: override.short,
+          override_by: adminName.value || 'Admin', override_at: new Date().toISOString(),
+        }).eq('id', o.id)
+        Object.assign(o, { override_mode: override.mode, over_amount: override.short })
+      }
       if (useBenefit) {
         const usedAt = new Date().toISOString()
         await supabase.from('uniform_accounts').update({ jacket_benefit_used_at: usedAt }).eq('id', o.account_id)
@@ -405,20 +503,16 @@ async function markOrdered(o: AdminOrder, i: UniformOrderItem) {
   }
 }
 
-/* Company-provided stock (undershirts, uniform polos): no Galls order and
-   no charge — issuing jumps the item straight to 'received' at $0 with no
-   ledger transaction, then the normal notify/deliver chain takes over. */
-async function issueFromStock(o: AdminOrder, i: UniformOrderItem) {
+/** One item moves to the given status (lane steps are plain updates). */
+async function moveItem(o: AdminOrder, i: UniformOrderItem, status: string, extra: Record<string, unknown> = {}) {
   savingItem.value = i.id
   try {
+    const patch = { status, ...extra }
     if (!auth.usingDevStub) {
-      const { error } = await supabase
-        .from('uniform_order_items')
-        .update({ status: 'received', final_price: 0 })
-        .eq('id', i.id)
+      const { error } = await supabase.from('uniform_order_items').update(patch).eq('id', i.id)
       if (error) throw error
     }
-    Object.assign(i, { status: 'received', final_price: 0 })
+    Object.assign(i, patch)
     await syncOrderStatus(o)
   } catch {
     window.alert('Failed to save — reload and retry.')
@@ -428,37 +522,124 @@ async function issueFromStock(o: AdminOrder, i: UniformOrderItem) {
 }
 
 async function markReceived(o: AdminOrder, i: UniformOrderItem) {
-  savingItem.value = i.id
   const edit = itemEdits[i.id]
-  const patch: Record<string, unknown> = { status: 'received' }
-  if (edit.tracking_number) patch.tracking_number = edit.tracking_number
-  if (!auth.usingDevStub) await supabase.from('uniform_order_items').update(patch).eq('id', i.id)
-  Object.assign(i, patch)
-  await syncOrderStatus(o)
-  savingItem.value = null
+  await moveItem(o, i, 'received', edit?.tracking_number ? { tracking_number: edit.tracking_number } : {})
+}
+/* Office-stock lanes: polos go out for embroidery, undershirts are
+   pulled straight to ready. Both at $0 — no ledger transaction. */
+const sendToEmbroidery = (o: AdminOrder, i: UniformOrderItem) =>
+  moveItem(o, i, 'embroidery', i.final_price == null ? { final_price: 0 } : {})
+const backFromEmbroidery = (o: AdminOrder, i: UniformOrderItem) => moveItem(o, i, 'ready')
+const markReadyDirect = (o: AdminOrder, i: UniformOrderItem) =>
+  moveItem(o, i, 'ready', i.final_price == null && laneOf(i) !== 'galls' ? { final_price: 0 } : {})
+
+/* ── Hand-off (Justin, 2026-12-10): who physically took the items.
+   Named supervisor → items go 'out', both parties are emailed and can
+   confirm; employee walk-in → delivered + archived on the spot. ──── */
+const pickupOrder = ref<AdminOrder | null>(null)
+const pickupSupervisorId = ref('')
+function openPickup(o: AdminOrder) {
+  pickupOrder.value = o
+  pickupSupervisorId.value = ''
+}
+function readyItems(o: AdminOrder) {
+  return o.uniform_order_items.filter((i) => i.status === 'ready' || i.status === 'notified')
+}
+async function recordSupervisorPickup() {
+  const o = pickupOrder.value
+  const sup = supervisors.value.find((s) => s.id === pickupSupervisorId.value)
+  if (!o || !sup) return
+  savingOrder.value = o.id
+  try {
+    const now = new Date().toISOString()
+    if (!auth.usingDevStub) {
+      const ids = readyItems(o).map((i) => i.id)
+      const { error } = await supabase.from('uniform_order_items').update({ status: 'out' }).in('id', ids)
+      if (error) throw error
+      const { error: e2 } = await supabase.from('uniform_orders').update({
+        picked_up_by: sup.full_name, picked_up_supervisor_user_id: sup.id,
+        picked_up_at: now, picked_up_recorded_by: adminName.value || 'Admin', status: 'out',
+      }).eq('id', o.id)
+      if (e2) throw e2
+    }
+    for (const i of readyItems(o)) i.status = 'out'
+    Object.assign(o, { picked_up_by: sup.full_name, picked_up_supervisor_user_id: sup.id, picked_up_at: now, status: 'out' })
+    pickupOrder.value = null
+  } catch {
+    window.alert('Failed to record the pickup — reload and retry.')
+  } finally {
+    savingOrder.value = null
+  }
+}
+async function recordEmployeeWalkIn() {
+  const o = pickupOrder.value
+  if (!o) return
+  savingOrder.value = o.id
+  try {
+    const now = new Date().toISOString()
+    if (!auth.usingDevStub) {
+      const ids = readyItems(o).map((i) => i.id)
+      const { error } = await supabase.from('uniform_order_items').update({
+        status: 'delivered', delivered_at: now, delivered_by: adminName.value || 'Admin', delivery_method: 'picked_up_by_employee',
+      }).in('id', ids)
+      if (error) throw error
+      const { error: e2 } = await supabase.from('uniform_orders').update({
+        picked_up_by: o.account?.name ?? 'Employee', picked_up_at: now,
+        picked_up_recorded_by: adminName.value || 'Admin',
+        delivery_confirmed_at: now, delivery_confirmed_by: `admin — ${adminName.value || 'Admin'} (employee walk-in)`,
+      }).eq('id', o.id)
+      if (e2) throw e2
+    }
+    for (const i of readyItems(o)) Object.assign(i, { status: 'delivered', delivered_at: now, delivered_by: adminName.value || 'Admin', delivery_method: 'picked_up_by_employee' })
+    Object.assign(o, { picked_up_at: now, delivery_confirmed_at: now })
+    await syncOrderStatus(o)
+    pickupOrder.value = null
+  } catch {
+    window.alert('Failed to save — reload and retry.')
+  } finally {
+    savingOrder.value = null
+  }
+}
+/** Laurel closes out an unconfirmed hand-off herself (7-day follow-up). */
+async function adminConfirmDelivery(o: AdminOrder) {
+  savingOrder.value = o.id
+  try {
+    if (!auth.usingDevStub) {
+      const { error } = await supabase.rpc('uniform_confirm_delivery', { p_order_id: o.id })
+      if (error) throw error
+    }
+    const now = new Date().toISOString()
+    for (const i of o.uniform_order_items) if (i.status === 'out') Object.assign(i, { status: 'delivered', delivered_at: now })
+    Object.assign(o, { delivery_confirmed_at: now, status: 'delivered' })
+  } catch {
+    window.alert('Failed to confirm — reload and retry.')
+  } finally {
+    savingOrder.value = null
+  }
 }
 
-/* Prompt-based steps (notified / delivered / issued / deny) keep the
-   legacy record fields but use window.prompt — lighter than modals. */
-async function markNotified(o: AdminOrder, i: UniformOrderItem) {
-  const who = window.prompt(`Who was notified that "${i.item_name}" is ready?`, '')
-  if (!who?.trim()) return
-  const now = new Date().toISOString()
-  if (!auth.usingDevStub)
-    await supabase.from('uniform_order_items').update({ status: 'notified', notified_at: now, notified_by: who.trim() }).eq('id', i.id)
-  Object.assign(i, { status: 'notified', notified_at: now, notified_by: who.trim() })
-  await syncOrderStatus(o)
-}
-async function markDelivered(o: AdminOrder, i: UniformOrderItem) {
-  const method = window.confirm(`Mark "${i.item_name}" delivered.\n\nOK = picked up by employee · Cancel = delivered to employee`)
-    ? 'picked_up' : 'delivered_to_employee'
-  const now = new Date().toISOString()
-  if (!auth.usingDevStub)
-    await supabase.from('uniform_order_items')
-      .update({ status: 'delivered', delivered_at: now, delivered_by: adminName.value || 'Admin', delivery_method: method })
-      .eq('id', i.id)
-  Object.assign(i, { status: 'delivered', delivered_at: now, delivered_by: adminName.value || 'Admin', delivery_method: method })
-  await syncOrderStatus(o)
+/* Prompt-based steps (delivered / issued / deny) keep the legacy
+   record fields but use window.prompt — lighter than modals. */
+function markDelivered(o: AdminOrder, i: UniformOrderItem) {
+  const finish = async (method: string) => {
+    closeChoice()
+    const now = new Date().toISOString()
+    if (!auth.usingDevStub)
+      await supabase.from('uniform_order_items')
+        .update({ status: 'delivered', delivered_at: now, delivered_by: adminName.value || 'Admin', delivery_method: method })
+        .eq('id', i.id)
+    Object.assign(i, { status: 'delivered', delivered_at: now, delivered_by: adminName.value || 'Admin', delivery_method: method })
+    await syncOrderStatus(o)
+  }
+  openChoice({
+    title: `Mark “${i.item_name}” delivered`,
+    body: 'Record how this item reached the employee.',
+    buttons: [
+      { label: 'The employee picked it up at admin', kind: 'primary', run: () => finish('picked_up') },
+      { label: 'It was delivered to the employee', kind: 'primary', run: () => finish('delivered_to_employee') },
+      { label: 'Go back', kind: 'plain', run: () => {} },
+    ],
+  })
 }
 async function denyItem(o: AdminOrder, i: UniformOrderItem) {
   const reason = window.prompt(`Deny "${i.item_name}" — reason (optional):`, '')
@@ -520,21 +701,42 @@ async function markIssued(o: AdminOrder) {
   if (!auth.usingDevStub) await supabase.from('uniform_orders').update(patch).eq('id', o.id)
   Object.assign(o, patch)
 }
-async function cancelOrder(o: AdminOrder) {
-  if (!window.confirm('Cancel this entire order?')) return
-  if (!auth.usingDevStub) {
-    await supabase.from('uniform_orders').update({ status: 'cancelled' }).eq('id', o.id)
-    await supabase.from('uniform_order_items').update({ status: 'cancelled' }).eq('order_id', o.id)
-  }
-  o.status = 'cancelled'
-  for (const i of o.uniform_order_items) i.status = 'cancelled'
+function cancelOrder(o: AdminOrder) {
+  openChoice({
+    title: `Cancel ${o.account?.name ?? 'this'} order?`,
+    body: 'Every item on it is marked cancelled. Nothing has been deducted, so no refund is needed.',
+    buttons: [
+      {
+        label: 'Cancel the entire order', kind: 'danger',
+        run: async () => {
+          closeChoice()
+          if (!auth.usingDevStub) {
+            await supabase.from('uniform_orders').update({ status: 'cancelled' }).eq('id', o.id)
+            await supabase.from('uniform_order_items').update({ status: 'cancelled' }).eq('order_id', o.id)
+          }
+          o.status = 'cancelled'
+          for (const i of o.uniform_order_items) i.status = 'cancelled'
+        },
+      },
+      { label: 'Keep the order', kind: 'plain', run: () => {} },
+    ],
+  })
 }
-async function deleteOrder(o: AdminOrder) {
+function deleteOrder(o: AdminOrder) {
   if (new Date(o.created_at).getFullYear() < currentYear) {
     window.alert('This order belongs to a prior allowance year — archived records are view-only.')
     return
   }
-  if (!window.confirm(`Permanently delete this ${o.type === 'request' ? 'Galls request' : 'reimbursement'} for ${o.account?.name}? The ledger is refunded first. This cannot be undone.`)) return
+  openChoice({
+    title: `Delete this ${o.type === 'request' ? 'Galls request' : 'reimbursement'}?`,
+    body: `${o.account?.name ?? 'This employee'}'s record is permanently removed and any ledger deduction is refunded first. This cannot be undone.`,
+    buttons: [
+      { label: 'Delete permanently — refund the ledger', kind: 'danger', run: () => { closeChoice(); void doDeleteOrder(o) } },
+      { label: 'Keep the record', kind: 'plain', run: () => {} },
+    ],
+  })
+}
+async function doDeleteOrder(o: AdminOrder) {
   try {
     if (!auth.usingDevStub) {
       // Refund exactly what the ledger debited for this order.
@@ -585,10 +787,24 @@ async function editAccount(a: UniformAccount) {
   if (!ok) { window.alert('Adjustment failed.'); return }
   a.current_balance = target
 }
-async function toggleAccountActive(a: UniformAccount) {
-  if (!window.confirm(`${a.active ? 'Deactivate' : 'Activate'} ${a.name}?`)) return
-  if (!auth.usingDevStub) await supabase.from('uniform_accounts').update({ active: !a.active }).eq('id', a.id)
-  a.active = !a.active
+function toggleAccountActive(a: UniformAccount) {
+  openChoice({
+    title: `${a.active ? 'Deactivate' : 'Activate'} ${a.name}?`,
+    body: a.active
+      ? 'A deactivated account can no longer shop or submit requests; history stays intact.'
+      : 'The account becomes active again and can shop and submit requests.',
+    buttons: [
+      {
+        label: a.active ? `Deactivate ${a.name}` : `Activate ${a.name}`, kind: a.active ? 'danger' : 'primary',
+        run: async () => {
+          closeChoice()
+          if (!auth.usingDevStub) await supabase.from('uniform_accounts').update({ active: !a.active }).eq('id', a.id)
+          a.active = !a.active
+        },
+      },
+      { label: 'Go back', kind: 'plain', run: () => {} },
+    ],
+  })
 }
 
 /* ── Per-employee history (Justin, 2026-12-08): every order and
@@ -626,25 +842,72 @@ function orderTotal(o: AdminOrder): number {
    issued → approved (payment un-recorded, deduction stays);
    approved → pending (deduction reversed on the ledger);
    denied → pending. Prior allowance years stay closed. ──────────── */
-async function reopenReimb(o: AdminOrder) {
-  if (o.type !== 'reimbursement') return
+function reopenReimb(o: AdminOrder) {
+  if (o.type !== 'reimbursement' || !isAccounting.value) return
   if (new Date(o.created_at).getFullYear() < currentYear) {
     window.alert('This reimbursement belongs to a prior allowance year — archived records stay closed.')
     return
   }
   if (o.status === 'issued') {
-    if (!window.confirm('Reopen this payment? It goes back to "approved" — the balance deduction stays, and you can mark it paid again (or reopen once more to reverse the deduction).')) return
-    const patch = { status: 'approved', reimbursement_issued_at: null, reimbursement_issued_by: null, reimbursement_method: null }
-    if (!auth.usingDevStub) {
-      const { error } = await supabase.from('uniform_orders').update(patch).eq('id', o.id)
-      if (error) { window.alert('Reopen failed — reload and retry.'); return }
-    }
-    Object.assign(o, patch)
+    openChoice({
+      title: 'Reopen this payment?',
+      body: 'It goes back to “approved” — the balance deduction stays, and you can mark it paid again (or reopen once more to reverse the deduction).',
+      buttons: [
+        {
+          label: 'Reopen — back to approved', kind: 'primary',
+          run: async () => {
+            closeChoice()
+            const patch = { status: 'approved', reimbursement_issued_at: null, reimbursement_issued_by: null, reimbursement_method: null }
+            if (!auth.usingDevStub) {
+              const { error } = await supabase.from('uniform_orders').update(patch).eq('id', o.id)
+              if (error) { window.alert('Reopen failed — reload and retry.'); return }
+            }
+            Object.assign(o, patch)
+          },
+        },
+        { label: 'Leave it paid', kind: 'plain', run: () => {} },
+      ],
+    })
     return
   }
   if (o.status === 'approved') {
     const total = reimbTotal(o)
-    if (!window.confirm(`Reopen to "pending"? The $${fmtMoney(total)} deduction is reversed on the ledger and the request goes back for review.`)) return
+    openChoice({
+      title: 'Reopen to pending?',
+      body: `The $${fmtMoney(total)} deduction is reversed on the ledger and the request goes back for review.`,
+      buttons: [
+        { label: `Reopen — reverse the $${fmtMoney(total)} deduction`, kind: 'primary', run: () => { closeChoice(); void reopenApprovedReimb(o, total) } },
+        { label: 'Leave it approved', kind: 'plain', run: () => {} },
+      ],
+    })
+    return
+  }
+  if (o.status === 'denied') {
+    openChoice({
+      title: 'Reopen this denied reimbursement?',
+      body: 'It goes back to “pending” for a fresh review.',
+      buttons: [
+        {
+          label: 'Reopen — back to pending', kind: 'primary',
+          run: async () => {
+            closeChoice()
+            if (!auth.usingDevStub) {
+              const { error } = await supabase.from('uniform_orders').update({ status: 'pending', denial_reason: null }).eq('id', o.id)
+              if (error) { window.alert('Reopen failed — reload and retry.'); return }
+              await supabase.from('uniform_order_items').update({ status: 'pending' }).eq('order_id', o.id)
+            }
+            o.status = 'pending'
+            o.denial_reason = null
+            for (const i of o.uniform_order_items) i.status = 'pending'
+          },
+        },
+        { label: 'Leave it denied', kind: 'plain', run: () => {} },
+      ],
+    })
+  }
+}
+async function reopenApprovedReimb(o: AdminOrder, total: number) {
+  {
     try {
       if (!auth.usingDevStub) {
         if (!(await applyTx(o.account_id, total, 'credit', 'Reimbursement reopened — deduction reversed', o.id))) throw new Error('tx failed')
@@ -661,18 +924,6 @@ async function reopenReimb(o: AdminOrder) {
     } catch {
       window.alert('Reopen failed — reload and check the ledger before retrying.')
     }
-    return
-  }
-  if (o.status === 'denied') {
-    if (!window.confirm('Reopen this denied reimbursement? It goes back to "pending" for review.')) return
-    if (!auth.usingDevStub) {
-      const { error } = await supabase.from('uniform_orders').update({ status: 'pending', denial_reason: null }).eq('id', o.id)
-      if (error) { window.alert('Reopen failed — reload and retry.'); return }
-      await supabase.from('uniform_order_items').update({ status: 'pending' }).eq('order_id', o.id)
-    }
-    o.status = 'pending'
-    o.denial_reason = null
-    for (const i of o.uniform_order_items) i.status = 'pending'
   }
 }
 
@@ -693,15 +944,43 @@ async function toggleItemActive(it: UniformApprovedItem) {
   if (!auth.usingDevStub) await supabase.from('uniform_approved_items').update({ active: !it.active }).eq('id', it.id)
   it.active = !it.active
 }
-async function deleteApprovedItem(it: UniformApprovedItem) {
-  if (!window.confirm(`Remove "${it.name}" from the approved list?`)) return
-  if (!auth.usingDevStub) await supabase.from('uniform_approved_items').delete().eq('id', it.id)
-  approvedAll.value = approvedAll.value.filter((x) => x.id !== it.id)
+function deleteApprovedItem(it: UniformApprovedItem) {
+  openChoice({
+    title: `Remove “${it.name}”?`,
+    body: 'It comes off the approved list and out of the shop immediately. Past orders are unaffected.',
+    buttons: [
+      {
+        label: 'Remove it from the list', kind: 'danger',
+        run: async () => {
+          closeChoice()
+          if (!auth.usingDevStub) await supabase.from('uniform_approved_items').delete().eq('id', it.id)
+          approvedAll.value = approvedAll.value.filter((x) => x.id !== it.id)
+        },
+      },
+      { label: 'Keep it', kind: 'plain', run: () => {} },
+    ],
+  })
 }
 
 /* ── Requests tab ─────────────────────────────────────────────────── */
-async function decideRequest(r: AdminRequest, approve: boolean) {
-  if (!window.confirm(`${approve ? 'Approve' : 'Deny'} "${r.item_name}"?${approve ? ' It is added to the approved list immediately.' : ''}`)) return
+function decideRequest(r: AdminRequest, approve: boolean) {
+  openChoice({
+    title: approve ? `Approve “${r.item_name}”?` : `Deny “${r.item_name}”?`,
+    body: approve
+      ? 'It is added to the approved list and shows in the shop immediately. The requester is notified.'
+      : 'The requester is notified that it was not approved.',
+    buttons: [
+      {
+        label: approve ? 'Approve — add to the shop' : 'Deny the request',
+        kind: approve ? 'primary' : 'danger',
+        run: async () => { closeChoice(); await doDecideRequest(r, approve) },
+      },
+      { label: 'Go back', kind: 'plain', run: () => {} },
+    ],
+  })
+}
+
+async function doDecideRequest(r: AdminRequest, approve: boolean) {
   const now = new Date().toISOString()
   if (!auth.usingDevStub) {
     const { data: claimed } = await supabase
@@ -815,10 +1094,14 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
                 <span class="uad__order-name">{{ o.account?.name ?? '—' }}</span>
                 <span class="uad__order-date">{{ fmtOrderDate(o.created_at) }} · {{ o.uniform_order_items.length }} item{{ o.uniform_order_items.length === 1 ? '' : 's' }}<template v-if="o.galls_order_no"> · Galls #{{ o.galls_order_no }}</template></span>
                 <span v-if="sec.key === 'action' && nextStep(o)" class="uad__next">→ {{ nextStep(o) }}</span>
-                <span v-if="staleAge(o)" class="uad__stale-chip">{{ staleAge(o) }} days in “{{ o.status }}” — needs an update</span>
+                <span v-if="o.type === 'request' && o.over_allowance && !o.override_mode && o.status === 'pending'" class="uad__flag uad__flag--over">Over allowance — needs a decision</span>
+                <span v-else-if="o.override_mode" class="uad__flag">{{ o.override_mode === 'carry_negative' ? `Overage -$${fmtMoney(o.over_amount ?? 0)} carried into next year` : `Overage $${fmtMoney(o.over_amount ?? 0)} zeroed out — owed outside allowance` }}</span>
+                <span v-if="o.pickup_preference === 'self' && sec.key !== 'archived'" class="uad__flag uad__flag--self">Employee picks up at EMS Admin</span>
+                <span v-if="o.picked_up_at && !o.delivery_confirmed_at" class="uad__fnote">With {{ o.picked_up_by }} since {{ fmtOrderDate(o.picked_up_at) }} — awaiting delivery confirmation</span>
+                <span v-if="staleAge(o)" class="uad__stale-chip">{{ staleAge(o) }} days in “{{ statusLabel(o.status) }}” — needs an update</span>
                 <span v-else-if="o.follow_up_note && sec.key !== 'archived'" class="uad__fnote">“{{ o.follow_up_note }}” · {{ fmtOrderDate(o.followed_up_at!) }}</span>
               </div>
-              <span class="uad__status" :class="`uad__status--${o.status}`">{{ o.status }}</span>
+              <span class="uad__status" :class="`uad__status--${o.status}`">{{ statusLabel(o.status) }}</span>
               <ChevronDown :size="15" class="uad__chev" :class="{ 'uad__chev--open': expandedId === o.id }" />
             </button>
 
@@ -865,7 +1148,7 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
                     <span v-if="i.jacket_benefit" class="uad__jchip uad__jchip--on">½ company-paid</span>
                   </div>
                   <div class="uad__item-ctrl">
-                    <span v-if="i.is_provided" class="uad__price-final">No charge</span>
+                    <span v-if="i.is_provided || laneOf(i) !== 'galls'" class="uad__price-final">{{ i.is_provided ? 'No charge' : 'Office stock — no charge' }}</span>
                     <template v-else-if="!isFinal(i) && itemEdits[i.id]">
                       <div class="uad__price-wrap">
                         <span class="uad__price-prefix">$</span>
@@ -886,20 +1169,44 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
                     <span v-else-if="i.final_price != null" class="uad__price-final">${{ fmtMoney(i.final_price) }}</span>
                   </div>
                   <div class="uad__item-actions">
-                    <span class="uad__status uad__status--sm" :class="`uad__status--${i.status}`">{{ i.status }}</span>
-                    <button v-if="i.status === 'pending' && i.is_provided" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="issueFromStock(o, i)">Issue from stock</button>
-                    <button v-else-if="i.status === 'pending'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="markOrdered(o, i)">Mark ordered</button>
-                    <button v-else-if="i.status === 'ordered'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="markReceived(o, i)">Mark received</button>
-                    <button v-else-if="i.status === 'received'" type="button" class="uad__act uad__act--primary" @click="markNotified(o, i)">Notify employee</button>
-                    <button v-else-if="i.status === 'notified'" type="button" class="uad__act uad__act--primary" @click="markDelivered(o, i)">Mark delivered</button>
-                    <!-- Already handed over without the notify step (Justin, 2026-12-07):
-                         a received item can go straight to delivered, clearing the queue. -->
-                    <button v-if="i.status === 'received'" type="button" class="uad__act" @click="markDelivered(o, i)">Mark delivered</button>
-                    <button v-if="!isFinal(i)" type="button" class="uad__act uad__act--deny" @click="denyItem(o, i)">Deny</button>
+                    <span class="uad__status uad__status--sm" :class="`uad__status--${i.status}`">{{ statusLabel(i.status) }}</span>
+                    <span v-if="!isFinal(i)" class="uad__lane">{{ laneOf(i) === 'galls' ? 'Galls' : laneOf(i) === 'office_embroidery' ? 'office stock + embroidery' : 'office stock' }}</span>
+                    <!-- Galls lane: price & order → received → embroidery (optional) → ready -->
+                    <template v-if="laneOf(i) === 'galls'">
+                      <button v-if="i.status === 'pending'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="markOrdered(o, i)">Place the order — deducts the balance</button>
+                      <button v-else-if="i.status === 'ordered'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="markReceived(o, i)">Received from Galls</button>
+                      <template v-else-if="i.status === 'received'">
+                        <button type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="sendToEmbroidery(o, i)">Send for embroidery</button>
+                        <button type="button" class="uad__act" :disabled="savingItem === i.id" @click="markReadyDirect(o, i)">No embroidery — ready for pickup</button>
+                      </template>
+                      <button v-else-if="i.status === 'embroidery'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="backFromEmbroidery(o, i)">Back from embroidery — ready for pickup</button>
+                    </template>
+                    <!-- Polos: office stock, always embroidered -->
+                    <template v-else-if="laneOf(i) === 'office_embroidery'">
+                      <button v-if="i.status === 'pending'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="sendToEmbroidery(o, i)">Send for embroidery</button>
+                      <button v-else-if="i.status === 'embroidery'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="backFromEmbroidery(o, i)">Back from embroidery — ready for pickup</button>
+                    </template>
+                    <!-- Undershirts / provided: straight from office stock -->
+                    <template v-else>
+                      <button v-if="i.status === 'pending'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="markReadyDirect(o, i)">Pulled from stock — ready for pickup</button>
+                    </template>
+                    <!-- Legacy rows still mid-flight under the old notify flow -->
+                    <button v-if="i.status === 'notified'" type="button" class="uad__act" @click="markDelivered(o, i)">Mark delivered</button>
+                    <button v-if="!isFinal(i) && i.status !== 'out'" type="button" class="uad__act uad__act--deny" @click="denyItem(o, i)">Deny</button>
                   </div>
+                </div>
+                <div v-if="o.picked_up_at" class="uad__pickupbar">
+                  <template v-if="o.delivery_confirmed_at">
+                    Picked up by <b>{{ o.picked_up_by }}</b> {{ fmtOrderDate(o.picked_up_at) }} · delivery confirmed {{ fmtOrderDate(o.delivery_confirmed_at) }}<template v-if="o.delivery_confirmed_by"> by {{ o.delivery_confirmed_by }}</template>
+                  </template>
+                  <template v-else>
+                    Picked up by <b>{{ o.picked_up_by }}</b> {{ fmtOrderDate(o.picked_up_at) }} — both were emailed; waiting on either to confirm delivery.
+                  </template>
                 </div>
                 <div class="uad__panel-foot">
                   <div class="uad__panel-foot-l">
+                    <button v-if="readyItems(o).length" type="button" class="uad__act uad__act--primary uad__act--go" @click="openPickup(o)">Hand off for delivery…</button>
+                    <button v-if="o.status === 'out' && !o.delivery_confirmed_at" type="button" class="uad__act" :disabled="savingOrder === o.id" @click="adminConfirmDelivery(o)">I verified it was delivered — close out</button>
                     <button v-if="canCancel(o)" type="button" class="uad__act" @click="cancelOrder(o)">Cancel order</button>
                     <button type="button" class="uad__act uad__act--deny" @click="deleteOrder(o)">Delete</button>
                   </div>
@@ -932,15 +1239,18 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
                       · {{ o.reimbursement_issued_by }} · {{ o.reimbursement_method }}
                     </p>
                     <div class="uad__reimb-actions">
-                      <template v-if="o.status === 'pending'">
-                        <button type="button" class="uad__act uad__act--primary uad__act--go" :disabled="savingOrder === o.id" @click="approveReimb(o)">
-                          {{ savingOrder === o.id ? 'Processing…' : 'Approve & deduct balance' }}
-                        </button>
-                        <button type="button" class="uad__act uad__act--deny" @click="denyReimb(o)">Deny</button>
+                      <template v-if="isAccounting">
+                        <template v-if="o.status === 'pending'">
+                          <button type="button" class="uad__act uad__act--primary uad__act--go" :disabled="savingOrder === o.id" @click="approveReimb(o)">
+                            {{ savingOrder === o.id ? 'Processing…' : 'Approve & deduct balance' }}
+                          </button>
+                          <button type="button" class="uad__act uad__act--deny" @click="denyReimb(o)">Deny</button>
+                        </template>
+                        <button v-if="o.status === 'approved'" type="button" class="uad__act uad__act--primary uad__act--go" @click="markIssued(o)">Mark payment issued</button>
+                        <button v-if="['approved', 'issued', 'denied'].includes(o.status)" type="button" class="uad__act" @click="reopenReimb(o)">Reopen</button>
+                        <button type="button" class="uad__act uad__act--deny" @click="deleteOrder(o)">Delete</button>
                       </template>
-                      <button v-if="o.status === 'approved'" type="button" class="uad__act uad__act--primary uad__act--go" @click="markIssued(o)">Mark payment issued</button>
-                      <button v-if="['approved', 'issued', 'denied'].includes(o.status)" type="button" class="uad__act" @click="reopenReimb(o)">Reopen</button>
-                      <button type="button" class="uad__act uad__act--deny" @click="deleteOrder(o)">Delete</button>
+                      <p v-else class="uad__acct-note">Reimbursements are handled by Accounting (Rhonda Becvar, Tori Bell) — view only here.</p>
                     </div>
                   </div>
                   <div class="uad__receipt">
@@ -1069,7 +1379,7 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
             <span class="uadh__row-amt">${{ fmtMoney(orderTotal(o)) }}</span>
             <span class="uad__status uad__status--sm" :class="`uad__status--${o.status}`">{{ o.status }}</span>
             <button
-              v-if="o.type === 'reimbursement' && ['approved', 'issued', 'denied'].includes(o.status)"
+              v-if="isAccounting && o.type === 'reimbursement' && ['approved', 'issued', 'denied'].includes(o.status)"
               type="button"
               class="uad__act"
               @click="reopenReimb(o)"
@@ -1087,6 +1397,58 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
               {{ t.type === 'credit' ? '+' : '−' }}${{ fmtMoney(t.amount) }}
             </span>
           </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ── Explicit-choice dialog: every button states exactly what it does ── -->
+    <div v-if="choice" class="uadc__scrim" @click.self="closeChoice()">
+      <section class="uadc" role="alertdialog" :aria-label="choice.title">
+        <h3 class="uadc__t">{{ choice.title }}</h3>
+        <p class="uadc__b">{{ choice.body }}</p>
+        <div class="uadc__btns">
+          <button
+            v-for="(b, idx) in choice.buttons" :key="idx" type="button"
+            class="uadc__btn" :class="`uadc__btn--${b.kind ?? 'plain'}`"
+            @click="runChoice(b)"
+          >{{ b.label }}</button>
+        </div>
+      </section>
+    </div>
+
+    <!-- ── Hand-off dialog: who physically took the items ── -->
+    <div v-if="pickupOrder" class="uadc__scrim" @click.self="pickupOrder = null">
+      <section class="uadc" role="dialog" aria-label="Hand off for delivery">
+        <h3 class="uadc__t">Hand off — {{ pickupOrder.account?.name ?? 'employee' }}</h3>
+        <p class="uadc__b">
+          {{ readyItems(pickupOrder).map((i) => i.item_name).join(', ') }}
+        </p>
+        <p v-if="pickupOrder.pickup_preference === 'self'" class="uadc__b uadc__b--note">
+          This employee asked to pick their items up at EMS Admin themselves.
+        </p>
+        <label class="uadc__field">
+          Which supervisor is taking the items?
+          <select v-model="pickupSupervisorId" class="uad__select">
+            <option value="">— choose a supervisor —</option>
+            <option v-for="s in supervisors" :key="s.id" :value="s.id">{{ s.full_name }}</option>
+          </select>
+        </label>
+        <div class="uadc__btns">
+          <button
+            type="button" class="uadc__btn uadc__btn--primary"
+            :disabled="!pickupSupervisorId || savingOrder === pickupOrder.id"
+            @click="recordSupervisorPickup()"
+          >
+            {{ pickupSupervisorId
+              ? `Hand to ${supervisors.find((s) => s.id === pickupSupervisorId)?.full_name} — both are emailed to confirm delivery`
+              : 'Pick a supervisor to hand off for delivery' }}
+          </button>
+          <button
+            type="button" class="uadc__btn uadc__btn--primary"
+            :disabled="savingOrder === pickupOrder.id"
+            @click="recordEmployeeWalkIn()"
+          >The employee picked it up here — delivered &amp; archived</button>
+          <button type="button" class="uadc__btn uadc__btn--plain" @click="pickupOrder = null">Go back</button>
         </div>
       </section>
     </div>
@@ -1182,6 +1544,50 @@ async function decideRequest(r: AdminRequest, approve: boolean) {
 .uad__status--ordered, .uad__status--received, .uad__status--notified { color: #1b4d8a; border-color: color-mix(in oklab, #1b4d8a 35%, var(--color-surface)); }
 .uad__status--delivered, .uad__status--approved, .uad__status--issued { color: #1d6b3a; border-color: color-mix(in oklab, #1d6b3a 35%, var(--color-surface)); }
 .uad__status--denied, .uad__status--cancelled { color: #8a2b2b; border-color: color-mix(in oklab, #8a2b2b 35%, var(--color-surface)); }
+.uad__status--embroidery { color: #6b4d8a; border-color: color-mix(in oklab, #6b4d8a 35%, var(--color-surface)); }
+.uad__status--ready { color: #8a6a1d; border-color: color-mix(in oklab, #c9a84c 55%, var(--color-surface)); }
+.uad__status--out { color: #1b4d8a; border-color: color-mix(in oklab, #1b4d8a 35%, var(--color-surface)); font-weight: 800; }
+
+/* Flow-v2 flags on the order header */
+.uad__flag {
+  font-size: 10.5px; font-weight: 700; color: var(--color-ink-soft);
+  border: 1px solid var(--color-line); border-radius: 2px; padding: 1px 6px; width: fit-content;
+}
+.uad__flag--over { color: #8a2b2b; border-color: color-mix(in oklab, #8a2b2b 45%, var(--color-surface)); background: color-mix(in oklab, #8a2b2b 7%, var(--color-surface)); }
+.uad__flag--self { color: #8a6a1d; border-color: color-mix(in oklab, #c9a84c 55%, var(--color-surface)); }
+.uad__lane { font-size: 10.5px; color: var(--color-muted); }
+.uad__pickupbar {
+  font-size: 12px; color: var(--color-ink-soft);
+  border: 1px solid var(--color-line); border-left: 3px solid #182644;
+  padding: 7px 10px; margin: 10px 0 0; background: color-mix(in oklab, #182644 4%, var(--color-surface));
+}
+.uad__acct-note { font-size: 12px; color: var(--color-muted); margin: 0; }
+
+/* Explicit-choice & hand-off dialogs */
+.uadc__scrim {
+  position: fixed; inset: 0; z-index: 70; background: rgba(12, 16, 28, 0.45);
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.uadc {
+  width: min(460px, 100%); background: var(--color-surface);
+  border: 1px solid var(--color-line); border-top: 3px solid #182644;
+  box-shadow: 0 18px 50px rgba(10, 14, 24, 0.3); padding: 18px 18px 16px;
+}
+.uadc__t { margin: 0 0 8px; font-size: 16px; color: var(--color-ink); }
+.uadc__b { margin: 0 0 14px; font-size: 13px; line-height: 1.55; color: var(--color-ink-soft); }
+.uadc__b--note { font-weight: 700; color: #8a6a1d; }
+.uadc__field { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--color-ink-soft); margin-bottom: 14px; }
+.uadc__btns { display: flex; flex-direction: column; gap: 8px; }
+.uadc__btn {
+  font: inherit; font-size: 13px; font-weight: 700; text-align: left;
+  border: 1px solid var(--color-line); border-radius: 2px; padding: 10px 12px; cursor: pointer;
+  background: var(--color-surface); color: var(--color-ink);
+}
+.uadc__btn--primary { background: #182644; border-color: #182644; color: #fff; }
+.uadc__btn--primary:disabled { opacity: 0.55; cursor: default; }
+.uadc__btn--danger { color: #8a2b2b; border-color: color-mix(in oklab, #8a2b2b 45%, var(--color-surface)); }
+.uadc__btn--plain { color: var(--color-ink-soft); }
+.uadc__btn:not(:disabled):hover { filter: brightness(1.05); }
 
 .uad__panel { border-top: 1px solid var(--color-line-soft); padding: 10px 14px 14px; }
 .uad__notes { font-size: 12.5px; color: var(--color-ink-soft); margin: 2px 0 10px; }

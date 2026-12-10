@@ -28,6 +28,24 @@
   "Education & Training" — wherever it appears (email headers, pages,
   letterheads). Agency line above it: WALLER COUNTY EMS.
 
+- **Dialogs:** never an OK/Cancel popup where OK does one action and
+  Cancel another — people click before reading. Every confirmation uses
+  buttons that state exactly what they do ("Order it — carry -$X into
+  next year" / "Go back"). In the uniform admin this is the `openChoice`
+  modal; follow the pattern anywhere a two-way decision appears.
+
+- **Uniform flow v2 (2026-12-10):** items carry a fulfillment lane —
+  `galls` (price→order→received→optional embroidery→ready),
+  `office_embroidery` (polos), `office` (undershirts/provided, straight
+  to ready). Hand-off records WHICH supervisor took the items (status
+  `out`), both parties are emailed to confirm; `uniform-reminders` cron
+  (6:42 CT) nudges accounting every 2 business days cc Justin, reminds
+  unconfirmed deliveries at 3d, nudges Laurel at 7d. Reimbursements are
+  editable ONLY by Accounting (uniform_accounting: Rhonda Becvar, Tori
+  Bell) — enforced in RLS, mirrored in UI via `isAccounting`.
+  Over-allowance orders submit flagged; the admin decides carry_negative
+  vs zero_out at order time and the employee email states the choice.
+
 - **Email:** automated/company email sends via MS Graph (LIFECYCLE app
   creds in edge-function secrets). Training mail from
   education@wallercountyems.com; note at the bottom that automated mail
