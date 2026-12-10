@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Event RSVP — Waller County EMS</title>
+<style>
+  body { margin:0; padding:28px 16px; background:#f2f3f6; font-family:"Segoe UI",Arial,sans-serif; }
+  .card { max-width:500px; margin:0 auto; background:#fff; border:1px solid #e1e4ea; border-radius:10px; overflow:hidden; }
+  .hd { background:#182644; padding:14px 22px; border-bottom:3px solid #a8842c; display:flex; align-items:center; gap:12px; }
+  .hd img { display:block; width:44px; height:44px; }
+  .hd-t { color:#fff; font-size:14px; font-weight:700; letter-spacing:0.12em; }
+  .hd-s { color:#a8842c; font-size:10.5px; font-weight:600; letter-spacing:0.18em; margin-top:2px; }
+  .bd { padding:24px 22px; }
+  .lead { font-size:15px; color:#20242c; margin:0 0 12px; }
+  .box { border:1px solid #e1e4ea; border-left:4px solid #a8842c; border-radius:8px; padding:12px 16px; margin:0 0 16px; }
+  .box-course { font-size:15.5px; font-weight:700; color:#182644; }
+  .box-line { font-size:13px; color:#3a4150; margin-top:4px; }
+  .spots { display:inline-block; margin:0 0 16px; padding:4px 11px; border-radius:999px; font-size:12.5px; font-weight:700; background:#eef2e9; color:#2d5a2d; }
+  .spots.low { background:#fdf1e3; color:#9c5a16; }
+  .spots.full { background:#f7e9e9; color:#8a2b2b; }
+  label { display:block; font-size:12px; font-weight:700; letter-spacing:0.04em; color:#3a4150; margin:0 0 4px; }
+  input { width:100%; box-sizing:border-box; border:1px solid #cfd4dd; border-radius:7px; padding:9px 11px; font-size:14px; font-family:inherit; margin:0 0 12px; }
+  input:focus { outline:2px solid #182644; border-color:#182644; }
+  .btn { background:#182644; color:#fff; border:0; border-radius:7px; padding:11px 20px; font-size:14px; font-weight:700; cursor:pointer; font-family:inherit; width:100%; }
+  .btn[disabled] { opacity:0.6; cursor:default; }
+  .btn.red { background:#8a2b2b; width:auto; }
+  .note { font-size:12px; color:#8a909c; margin:14px 0 0; line-height:1.5; }
+  .msg { font-size:14px; color:#3a4150; line-height:1.55; margin:0; }
+  .msg a { color:#182644; }
+  .ok { font-size:15px; color:#20242c; margin:0 0 10px; }
+  .err { font-size:13px; color:#8a2b2b; margin:0 0 12px; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="hd">
+      <img src="/email-logo.png" alt="">
+      <div>
+        <div class="hd-t">WALLER COUNTY EMS</div>
+        <div class="hd-s">EDUCATION &amp; TRAINING</div>
+      </div>
+    </div>
+    <div class="bd" id="app"><p class="msg">Loading…</p></div>
+  </div>
+<script>
+(function () {
+  var FN = 'https://orywxdbusnhsrkopmtme.supabase.co/functions/v1/event-rsvp'
+  var qs = new URLSearchParams(location.search)
+  var e = qs.get('e') || ''
+  var cancelTok = qs.get('cancel') || ''
+  var app = document.getElementById('app')
+  var info = null
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag)
+    if (cls) n.className = cls
+    if (text) n.textContent = text
+    return n
+  }
+  function show(nodes) { app.replaceChildren.apply(app, nodes) }
+  function msg(text) { show([el('p', 'msg', text)]) }
+
+  function call(payload) {
+    payload.e = e
+    return fetch(FN, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j } }) })
+  }
+
+  function eventBox() {
+    var box = el('div', 'box')
+    box.appendChild(el('div', 'box-course', info.title))
+    box.appendChild(el('div', 'box-line', info.when))
+    if (info.location) box.appendChild(el('div', 'box-line', info.location))
+    return box
+  }
+
+  function spotsChip() {
+    var n = info.spotsLeft
+    var chip = el('span', 'spots' + (info.full ? ' full' : n <= 3 ? ' low' : ''))
+    chip.textContent = info.full ? 'Class is full' : n + (n === 1 ? ' spot' : ' spots') + ' remaining'
+    return chip
+  }
+
+  function renderForm(errText) {
+    var nodes = [el('p', 'lead', 'Reserve your spot'), eventBox(), spotsChip()]
+    if (errText) nodes.push(el('p', 'err', errText))
+    var lName = el('label', null, 'Name'); var iName = el('input'); iName.autocomplete = 'name'
+    var lMail = el('label', null, 'Email'); var iMail = el('input'); iMail.type = 'email'; iMail.autocomplete = 'email'
+    var lPh = el('label', null, 'Cell phone (optional)'); var iPh = el('input'); iPh.type = 'tel'; iPh.autocomplete = 'tel'
+    var btn = el('button', 'btn', 'Confirm my spot')
+    btn.onclick = function () {
+      var name = iName.value.trim(), email = iMail.value.trim()
+      if (!name || !email) { renderForm('Name and email are required.'); return }
+      btn.disabled = true; btn.textContent = 'Confirming…'
+      call({ action: 'rsvp', name: name, email: email, phone: iPh.value.trim() }).then(function (r) {
+        if (r.j && r.j.ok) {
+          show([
+            el('p', 'ok', '✅ You’re confirmed.'),
+            eventBox(),
+            el('p', 'msg', 'A confirmation email is on its way to ' + email +
+              ' with the details and a cancellation link in case your plans change.'),
+          ])
+        } else if (r.j && r.j.duplicate) {
+          renderForm('That email is already registered for this event.')
+        } else if (r.j && r.j.error === 'full') {
+          info.full = true; info.spotsLeft = 0; renderFull()
+        } else {
+          renderForm((r.j && r.j.error) || 'Something went wrong — please try again.')
+        }
+      }).catch(function () { renderForm('Network problem — please try again.') })
+    }
+    nodes.push(lName, iName, lMail, iMail, lPh, iPh, btn,
+      el('p', 'note', 'Spots are first come, first served. You’ll get an email confirmation immediately.'))
+    show(nodes)
+  }
+
+  function renderFull() {
+    show([
+      el('p', 'lead', 'This class is full'), eventBox(), spotsChip(),
+      el('p', 'msg', 'All spots have been claimed. Email justin.stjohn@wallercountyems.com to be added to the standby list, or watch for the next lab date.'),
+    ])
+  }
+
+  function renderCancel() {
+    var btn = el('button', 'btn red', 'Yes — cancel my spot')
+    var keep = el('p', 'note', 'If you got here by mistake, just close this page. Your spot is unchanged until you confirm.')
+    btn.onclick = function () {
+      btn.disabled = true; btn.textContent = 'Cancelling…'
+      call({ action: 'cancel', c: cancelTok }).then(function (r) {
+        if (r.j && r.j.ok) {
+          msg('Your spot has been cancelled. If your plans change again, you’re welcome to re-register from the invitation link while spots remain.')
+        } else {
+          msg('We couldn’t find that registration. It may already be cancelled.')
+        }
+      }).catch(function () { msg('Network problem — please try again.') })
+    }
+    show([el('p', 'lead', 'Cancel your registration?'), eventBox(), btn, keep])
+  }
+
+  if (!e) { msg('This link is incomplete. Please use the link from your invitation.'); return }
+
+  call({ action: 'info' }).then(function (r) {
+    if (r.status !== 200 || !r.j || r.j.error) { msg('Event not found. Please check the link from your invitation.'); return }
+    info = r.j
+    if (cancelTok) renderCancel()
+    else if (info.full) renderFull()
+    else renderForm()
+  }).catch(function () { msg('Network problem — please refresh the page.') })
+})()
+</script>
+</body>
+</html>
