@@ -52,6 +52,10 @@ export interface SkillsReportRow {
   total: number
   /** Flag line under the name, e.g. "On duty Dec 4 · Dec 7". */
   note?: string
+  /** Full replacement for the OUTSTANDING column text — lets other
+   *  reports (required training) phrase state their own way, e.g.
+   *  "In progress — needs knowledge test, signature". */
+  needsOverride?: string
 }
 
 export interface SkillsReportGroup {
@@ -65,6 +69,15 @@ export interface SkillsReportPdfInput {
   incompleteOnly: boolean
   totals: { people: number; complete: number }
   groups: SkillsReportGroup[]
+  /** Header overrides so the same layout serves other completion
+   *  reports; defaults keep the protocol-skills output unchanged. */
+  reportTitle?: string
+  deptLabel?: string
+  footerDept?: string
+  /** Replaces the whole "showing …" phrase in the sub-line. */
+  scopeText?: string
+  /** Message when every group is empty. */
+  emptyText?: string
 }
 
 /** Shorten a checkoff title to a listable name: cut the em-dash/colon
@@ -76,6 +89,7 @@ export function shortSkillName(title: string): string {
 
 /** The plain-English needs text for one row. */
 export function needsText(r: SkillsReportRow): string {
+  if (r.needsOverride) return r.needsOverride
   if (r.missing.length === 0) return 'Complete'
   if (r.done === 0 && r.missing.length === r.total && r.total > 1)
     return `Needs all ${r.total} skills`
@@ -117,7 +131,7 @@ export async function generateProtocolSkillsReportPdf(
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(8)
     doc.setTextColor(...BLACK)
-    doc.text('CLINICAL DEVELOPMENT', W - MARGIN, top + 10, { align: 'right', charSpace: 0.8 })
+    doc.text(input.deptLabel ?? 'CLINICAL DEVELOPMENT', W - MARGIN, top + 10, { align: 'right', charSpace: 0.8 })
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(8)
     doc.setTextColor(...INK_SOFT)
@@ -135,7 +149,7 @@ export async function generateProtocolSkillsReportPdf(
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(7.5)
     doc.setTextColor(...INK_SOFT)
-    doc.text('Waller County EMS  ·  Clinical Development', MARGIN, H - 30)
+    doc.text(`Waller County EMS  ·  ${input.footerDept ?? 'Clinical Development'}`, MARGIN, H - 30)
     doc.text(
       `Generated ${new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })} from the employee portal  ·  page ${page}`,
       W - MARGIN,
@@ -156,7 +170,7 @@ export async function generateProtocolSkillsReportPdf(
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(13)
   doc.setTextColor(...BLACK)
-  doc.text('SKILLS VERIFICATION — COMPLETION REPORT', MARGIN, y, { charSpace: 0.6 })
+  doc.text(pdfSafe(input.reportTitle ?? 'SKILLS VERIFICATION — COMPLETION REPORT'), MARGIN, y, { charSpace: 0.6 })
   y += 15
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(10)
@@ -167,7 +181,8 @@ export async function generateProtocolSkillsReportPdf(
   const dueTxt = input.dueBy
     ? `Due by ${new Date(`${input.dueBy}T00:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}`
     : 'No due date set'
-  const scope = input.incompleteOnly ? 'incomplete employees only' : 'all credentialed employees'
+  const scope =
+    input.scopeText ?? (input.incompleteOnly ? 'incomplete employees only' : 'all credentialed employees')
   doc.text(
     pdfSafe(
       `${dueTxt}  ·  ${input.totals.complete} of ${input.totals.people} complete  ·  showing ${scope}`,
@@ -280,9 +295,12 @@ export async function generateProtocolSkillsReportPdf(
     doc.setFontSize(10)
     doc.setTextColor(...INK_SOFT)
     doc.text(
-      input.incompleteOnly
-        ? 'Nobody is outstanding — every credentialed employee is complete.'
-        : 'No employees owe skills in the active campaign.',
+      pdfSafe(
+        input.emptyText ??
+          (input.incompleteOnly
+            ? 'Nobody is outstanding — every credentialed employee is complete.'
+            : 'No employees owe skills in the active campaign.'),
+      ),
       MARGIN,
       y,
     )

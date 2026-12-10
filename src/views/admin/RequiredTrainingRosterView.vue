@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, ShieldCheck, Check, UserCheck, MonitorCheck, Download, FileText, X } from 'lucide-vue-next'
+import { ArrowLeft, ShieldCheck, Check, UserCheck, MonitorCheck, Download, FileDown, FileText, X } from 'lucide-vue-next'
 import AppCard from '@/components/primitives/AppCard.vue'
 import Eyebrow from '@/components/primitives/Eyebrow.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -12,6 +12,11 @@ import {
   generateRequiredTrainingSignOffPdf,
   type SignOffEntry,
 } from '@/lib/requiredTrainingSignOffPdf'
+import {
+  generateProtocolSkillsReportPdf,
+  type SkillsReportGroup,
+  type SkillsReportRow,
+} from '@/lib/protocolSkillsReportPdf'
 
 interface Employee {
   id: string
@@ -419,6 +424,113 @@ async function downloadRosterPdf() {
     pdfBusy.value = false
   }
 }
+
+/* ── Completion report for supervisors — the protocol-skills report
+   layout verbatim (one line per person, outstanding only, full-time
+   sectioned by shift, part-time at the bottom, zebra rows). People
+   mid-module are notated "In progress — needs …" rather than lumped
+   with the never-started (Justin, 2026-12-10). ─────────────────── */
+
+/* Upcoming scheduled shifts flag when an outstanding part-timer will
+   actually be on a truck — same note as the skills report. */
+const upcomingByUser = ref<Record<string, string[]>>({})
+onMounted(async () => {
+  if (auth.usingDevStub) return
+  const horizon = new Date(Date.now() + 45 * 86400000).toISOString().slice(0, 10)
+  const { data } = await supabase
+    .from('sched_entries')
+    .select('user_id, work_date')
+    .eq('status', 'scheduled')
+    .in('kind', ['pickup', 'trade', 'rotation'])
+    .gte('work_date', new Date().toISOString().slice(0, 10))
+    .lte('work_date', horizon)
+    .order('work_date', { ascending: true })
+  const map: Record<string, string[]> = {}
+  for (const e of (data ?? []) as { user_id: string | null; work_date: string }[]) {
+    if (!e.user_id) continue
+    const list = (map[e.user_id] ??= [])
+    if (list.length < 3 && !list.includes(e.work_date)) list.push(e.work_date)
+  }
+  upcomingByUser.value = map
+})
+function onDutyNote(userId: string): string | undefined {
+  const dates = upcomingByUser.value[userId]
+  if (!dates?.length) return undefined
+  const fmt = (d: string) =>
+    new Date(`${d}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  return `On duty ${dates.map(fmt).join(' · ')}`
+}
+
+const reportBusy = ref(false)
+async function downloadCompletionReportPdf() {
+  if (!training.value || reportBusy.value) return
+  reportBusy.value = true
+  try {
+    const t = training.value
+    const roleLabel: Record<string, string> = {
+      crew: 'Crew', supervisor: 'Supervisor', admin: 'Admin', demo: 'Demo',
+    }
+
+    interface ReportRow extends SkillsReportRow { shift: string | null; fullTime: boolean }
+    const all: ReportRow[] = rows.value.map((r) => {
+      const c = r.completion
+      /* Steps: video → (knowledge test) → signature. A signed row is
+         complete whatever the stamps say (admin-marked included). */
+      const steps: Array<{ label: string; done: boolean }> = [
+        { label: 'video', done: !!c?.videoCompletedAt },
+        ...(hasQuiz.value ? [{ label: 'knowledge test', done: c?.quizScore != null }] : []),
+        { label: 'signature', done: !!c?.attestationSigned },
+      ]
+      const signed = r.status === 'signed'
+      const missing = signed ? [] : steps.filter((s) => !s.done).map((s) => s.label)
+      const done = signed ? steps.length : steps.filter((s) => s.done).length
+      const fullTime = r.user.employmentType === 'full_time'
+      return {
+        name: r.user.fullName,
+        levelLabel: roleLabel[r.user.role] ?? r.user.role,
+        missing,
+        done,
+        total: steps.length,
+        note: fullTime ? undefined : onDutyNote(r.user.id),
+        needsOverride: signed
+          ? undefined
+          : r.status === 'in_progress'
+            ? `In progress — needs ${missing.join(', ')}`
+            : 'Not started',
+        shift: r.user.shift,
+        fullTime,
+      }
+    })
+
+    const outstanding = (list: ReportRow[]) =>
+      list.filter((r) => r.missing.length > 0).sort((a, b) => a.name.localeCompare(b.name))
+    const ft = all.filter((r) => r.fullTime)
+    const groups: SkillsReportGroup[] = [
+      { title: 'Shift A — full-time', rows: outstanding(ft.filter((r) => r.shift === 'A')) },
+      { title: 'Shift B — full-time', rows: outstanding(ft.filter((r) => r.shift === 'B')) },
+      { title: 'Shift C — full-time', rows: outstanding(ft.filter((r) => r.shift === 'C')) },
+      { title: 'Full-time — no shift assigned', rows: outstanding(ft.filter((r) => !r.shift)) },
+      { title: 'Part-time & volunteers', rows: outstanding(all.filter((r) => !r.fullTime)) },
+    ].filter((g) => g.rows.length > 0)
+
+    const doc = await generateProtocolSkillsReportPdf({
+      campaignTitle: t.title,
+      dueBy: t.requiredBy,
+      incompleteOnly: true,
+      scopeText: 'outstanding employees only',
+      totals: { people: all.length, complete: all.filter((r) => r.missing.length === 0).length },
+      groups,
+      reportTitle: 'REQUIRED TRAINING — COMPLETION REPORT',
+      deptLabel: 'TRAINING & EDUCATION',
+      footerDept: 'Training & Education',
+      emptyText: 'Nobody is outstanding — every assigned employee has completed this training.',
+    })
+    const safeTitle = t.title.replace(/\s+/g, '_').replace(/[^\w-]/g, '')
+    doc.save(`WCEMS_Required-Training_Report_${safeTitle}_${new Date().toISOString().slice(0, 10)}.pdf`)
+  } finally {
+    reportBusy.value = false
+  }
+}
 </script>
 
 <template>
@@ -454,6 +566,16 @@ async function downloadRosterPdf() {
             >
               <FileText :size="14" :stroke-width="2" />
               {{ pdfBusy ? 'Generating…' : 'Export sign-off sheet (PDF)' }}
+            </button>
+            <button
+              type="button"
+              class="rtr__export"
+              :disabled="reportBusy"
+              title="One line per outstanding person, grouped by shift — the hand-to-supervisors report"
+              @click="downloadCompletionReportPdf"
+            >
+              <FileDown :size="14" :stroke-width="2" />
+              {{ reportBusy ? 'Generating…' : 'Completion report (PDF)' }}
             </button>
             <button type="button" class="rtr__export" @click="downloadRosterCsv">
               <Download :size="14" :stroke-width="2" />
