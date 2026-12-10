@@ -102,6 +102,37 @@ const STATUS_LABEL: Record<string, string> = {
 }
 const statusLabel = (s: string) => STATUS_LABEL[s] ?? s
 
+/* ── Per-item progress rail (Justin, 2026-12-10): the row reads like a
+   tracker — dots for the lane's steps, one primary next-step button. ── */
+const ITEM_RANK: Record<string, number> = {
+  pending: 0, ordered: 1, received: 2, embroidery: 3, ready: 4, notified: 4, out: 5, delivered: 6,
+}
+interface RailStep { key: string; label: string; rank: number }
+const RAIL_GALLS: RailStep[] = [
+  { key: 'pending', label: 'Requested', rank: 0 }, { key: 'ordered', label: 'Ordered', rank: 1 },
+  { key: 'received', label: 'At admin', rank: 2 }, { key: 'embroidery', label: 'Embroidery', rank: 3 },
+  { key: 'ready', label: 'Ready', rank: 4 }, { key: 'out', label: 'Out', rank: 5 },
+  { key: 'delivered', label: 'Delivered', rank: 6 },
+]
+const RAIL_EMB: RailStep[] = [
+  { key: 'pending', label: 'Requested', rank: 0 }, { key: 'embroidery', label: 'Embroidery', rank: 3 },
+  { key: 'ready', label: 'Ready', rank: 4 }, { key: 'out', label: 'Out', rank: 5 },
+  { key: 'delivered', label: 'Delivered', rank: 6 },
+]
+const RAIL_OFFICE: RailStep[] = [
+  { key: 'pending', label: 'Requested', rank: 0 }, { key: 'ready', label: 'Ready', rank: 4 },
+  { key: 'out', label: 'Out', rank: 5 }, { key: 'delivered', label: 'Delivered', rank: 6 },
+]
+function itemSteps(i: UniformOrderItem): RailStep[] {
+  const lane = laneOf(i)
+  return lane === 'galls' ? RAIL_GALLS : lane === 'office_embroidery' ? RAIL_EMB : RAIL_OFFICE
+}
+const itemRank = (i: UniformOrderItem) => ITEM_RANK[i.status] ?? 0
+const laneLabel = (i: UniformOrderItem) => {
+  const lane = laneOf(i)
+  return lane === 'galls' ? 'Galls order' : lane === 'office_embroidery' ? 'Office stock + embroidery' : 'Office stock'
+}
+
 async function loadAdmin() {
   if (auth.usingDevStub) {
     await uni.load()
@@ -1137,24 +1168,35 @@ async function doDecideRequest(r: AdminRequest, approve: boolean) {
                 </div>
                 <div v-for="i in o.uniform_order_items" :key="i.id" class="uad__item" :class="{ 'uad__item--final': isFinal(i) }">
                   <div class="uad__item-info">
-                    <span class="uad__item-name">{{ i.item_name }}<span v-if="i.is_jacket" class="uad__jchip">jacket</span><span v-if="i.is_provided" class="uad__jchip uad__jchip--provided">provided · no charge</span></span>
+                    <span class="uad__item-name">{{ i.item_name }}<span v-if="i.is_jacket" class="uad__jchip">jacket</span><span v-if="i.is_provided" class="uad__jchip uad__jchip--provided">provided · no charge</span><span v-if="i.jacket_benefit" class="uad__jchip uad__jchip--on">½ company-paid</span></span>
                     <span class="uad__item-sub">
-                      Size {{ i.size || '—' }} · Qty {{ i.qty }}
+                      Size {{ i.size || '—' }} · Qty {{ i.qty }} · {{ laneLabel(i) }}<template v-if="i.final_price != null && Number(i.final_price) > 0"> · <b>${{ fmtMoney(i.final_price) }}</b></template>
                       <a v-if="i.item_url" :href="i.item_url" target="_blank" rel="noopener" class="uad__link">Galls <ExternalLink :size="10" /></a>
                     </span>
+                    <!-- Progress rail: the tracker. Dots fill as the item moves. -->
+                    <div v-if="!['denied', 'cancelled'].includes(i.status)" class="uad__rail">
+                      <div
+                        v-for="s in itemSteps(i)" :key="s.key"
+                        class="uad__rail-step"
+                        :class="{ 'uad__rail-step--done': s.rank < itemRank(i) || i.status === 'delivered', 'uad__rail-step--current': s.rank === itemRank(i) && i.status !== 'delivered' }"
+                      >
+                        <span class="uad__rail-dot"></span>
+                        <span class="uad__rail-lbl">{{ s.label }}</span>
+                      </div>
+                    </div>
+                    <span v-else class="uad__status uad__status--sm" :class="`uad__status--${i.status}`">{{ i.status }}</span>
                     <span v-if="i.notified_at" class="uad__stamp">Notified {{ i.notified_by }} · {{ fmtOrderDate(i.notified_at) }}</span>
                     <span v-if="i.delivered_at" class="uad__stamp">Delivered by {{ i.delivered_by }} · {{ fmtOrderDate(i.delivered_at) }}{{ i.delivery_method === 'picked_up' ? ' (picked up)' : '' }}</span>
                     <span v-if="i.denial_reason" class="uad__stamp uad__stamp--deny">{{ i.denial_reason }}</span>
-                    <span v-if="i.jacket_benefit" class="uad__jchip uad__jchip--on">½ company-paid</span>
                   </div>
-                  <div class="uad__item-ctrl">
-                    <span v-if="i.is_provided || laneOf(i) !== 'galls'" class="uad__price-final">{{ i.is_provided ? 'No charge' : 'Office stock — no charge' }}</span>
-                    <template v-else-if="!isFinal(i) && itemEdits[i.id]">
-                      <div class="uad__price-wrap">
+                  <!-- One column, one primary next step. Inputs only when they matter. -->
+                  <div v-if="!isFinal(i)" class="uad__item-side">
+                    <template v-if="laneOf(i) === 'galls' && itemEdits[i.id] && (i.status === 'pending' || i.status === 'ordered')">
+                      <div v-if="i.status === 'pending'" class="uad__price-wrap">
                         <span class="uad__price-prefix">$</span>
-                        <input v-model="itemEdits[i.id].final_price" type="number" min="0" step="0.01" class="uad__input uad__input--price" placeholder="0.00" :disabled="i.status !== 'pending'" />
+                        <input v-model="itemEdits[i.id].final_price" type="number" min="0" step="0.01" class="uad__input uad__input--price" placeholder="final price" />
                       </div>
-                      <input v-model="itemEdits[i.id].tracking_number" type="text" class="uad__input uad__input--track" placeholder="Tracking #" />
+                      <input v-model="itemEdits[i.id].tracking_number" type="text" class="uad__input uad__input--track" placeholder="Tracking # (optional)" />
                       <label v-if="i.is_jacket && !o.account?.jacket_benefit_used_at && i.status === 'pending'" class="uad__benefit">
                         <input v-model="itemEdits[i.id].jacket_benefit" type="checkbox" /> first jacket — half company-paid
                       </label>
@@ -1166,33 +1208,20 @@ async function doDecideRequest(r: AdminRequest, approve: boolean) {
                         Balance ${{ fmtMoney(o.account.current_balance) }} → ${{ fmtMoney(Number(o.account.current_balance) - orderDeduct(o, i)!) }}{{ Number(o.account.current_balance) - orderDeduct(o, i)! < 0 ? ' — would go negative' : '' }}
                       </span>
                     </template>
-                    <span v-else-if="i.final_price != null" class="uad__price-final">${{ fmtMoney(i.final_price) }}</span>
-                  </div>
-                  <div class="uad__item-actions">
-                    <span class="uad__status uad__status--sm" :class="`uad__status--${i.status}`">{{ statusLabel(i.status) }}</span>
-                    <span v-if="!isFinal(i)" class="uad__lane">{{ laneOf(i) === 'galls' ? 'Galls' : laneOf(i) === 'office_embroidery' ? 'office stock + embroidery' : 'office stock' }}</span>
-                    <!-- Galls lane: price & order → received → embroidery (optional) → ready -->
-                    <template v-if="laneOf(i) === 'galls'">
-                      <button v-if="i.status === 'pending'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="markOrdered(o, i)">Place the order — deducts the balance</button>
-                      <button v-else-if="i.status === 'ordered'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="markReceived(o, i)">Received from Galls</button>
-                      <template v-else-if="i.status === 'received'">
-                        <button type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="sendToEmbroidery(o, i)">Send for embroidery</button>
-                        <button type="button" class="uad__act" :disabled="savingItem === i.id" @click="markReadyDirect(o, i)">No embroidery — ready for pickup</button>
-                      </template>
-                      <button v-else-if="i.status === 'embroidery'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="backFromEmbroidery(o, i)">Back from embroidery — ready for pickup</button>
-                    </template>
-                    <!-- Polos: office stock, always embroidered -->
-                    <template v-else-if="laneOf(i) === 'office_embroidery'">
-                      <button v-if="i.status === 'pending'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="sendToEmbroidery(o, i)">Send for embroidery</button>
-                      <button v-else-if="i.status === 'embroidery'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="backFromEmbroidery(o, i)">Back from embroidery — ready for pickup</button>
-                    </template>
-                    <!-- Undershirts / provided: straight from office stock -->
-                    <template v-else>
-                      <button v-if="i.status === 'pending'" type="button" class="uad__act uad__act--primary" :disabled="savingItem === i.id" @click="markReadyDirect(o, i)">Pulled from stock — ready for pickup</button>
-                    </template>
-                    <!-- Legacy rows still mid-flight under the old notify flow -->
-                    <button v-if="i.status === 'notified'" type="button" class="uad__act" @click="markDelivered(o, i)">Mark delivered</button>
-                    <button v-if="!isFinal(i) && i.status !== 'out'" type="button" class="uad__act uad__act--deny" @click="denyItem(o, i)">Deny</button>
+
+                    <!-- THE next step for this item -->
+                    <button v-if="laneOf(i) === 'galls' && i.status === 'pending'" type="button" class="uad__sidebtn" :disabled="savingItem === i.id" @click="markOrdered(o, i)">Place the order — deducts the balance</button>
+                    <button v-else-if="laneOf(i) === 'galls' && i.status === 'ordered'" type="button" class="uad__sidebtn" :disabled="savingItem === i.id" @click="markReceived(o, i)">Received from Galls</button>
+                    <button v-else-if="i.status === 'received' || (laneOf(i) === 'office_embroidery' && i.status === 'pending')" type="button" class="uad__sidebtn" :disabled="savingItem === i.id" @click="sendToEmbroidery(o, i)">Send for embroidery</button>
+                    <button v-else-if="i.status === 'embroidery'" type="button" class="uad__sidebtn" :disabled="savingItem === i.id" @click="backFromEmbroidery(o, i)">Back from embroidery — ready</button>
+                    <button v-else-if="laneOf(i) === 'office' && i.status === 'pending'" type="button" class="uad__sidebtn" :disabled="savingItem === i.id" @click="markReadyDirect(o, i)">Pulled from stock — ready</button>
+                    <button v-else-if="i.status === 'notified'" type="button" class="uad__sidebtn" @click="markDelivered(o, i)">Mark delivered</button>
+                    <span v-else-if="i.status === 'ready'" class="uad__side-note">Ready — use <b>Hand off for delivery</b> below</span>
+                    <span v-else-if="i.status === 'out'" class="uad__side-note">{{ o.picked_up_by ? `With ${o.picked_up_by}` : 'Out for delivery' }}</span>
+
+                    <!-- Secondary paths, demoted to links -->
+                    <button v-if="i.status === 'received'" type="button" class="uad__side-link" :disabled="savingItem === i.id" @click="markReadyDirect(o, i)">No embroidery — mark ready</button>
+                    <button v-if="i.status !== 'out'" type="button" class="uad__side-link uad__side-link--deny" @click="denyItem(o, i)">Deny this item</button>
                   </div>
                 </div>
                 <div v-if="o.picked_up_at" class="uad__pickupbar">
@@ -1591,9 +1620,37 @@ async function doDecideRequest(r: AdminRequest, approve: boolean) {
 
 .uad__panel { border-top: 1px solid var(--color-line-soft); padding: 10px 14px 14px; }
 .uad__notes { font-size: 12.5px; color: var(--color-ink-soft); margin: 2px 0 10px; }
-.uad__item { display: flex; align-items: flex-start; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--color-line-soft); flex-wrap: wrap; }
+.uad__item { display: flex; align-items: flex-start; gap: 18px; padding: 12px 0; border-bottom: 1px solid var(--color-line-soft); flex-wrap: wrap; }
 .uad__item--final { opacity: 0.72; }
-.uad__item-info { flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 3px; }
+.uad__item-info { flex: 1; min-width: 260px; display: flex; flex-direction: column; gap: 3px; }
+
+/* Right column: inputs (only when relevant) + ONE primary next-step button */
+.uad__item-side { display: flex; flex-direction: column; gap: 6px; width: 240px; flex-shrink: 0; }
+.uad__sidebtn {
+  font: inherit; font-size: 12.5px; font-weight: 700; color: #fff; background: #182644;
+  border: 1px solid #182644; border-radius: 2px; padding: 9px 12px; cursor: pointer; text-align: center; width: 100%;
+}
+.uad__sidebtn:hover:not(:disabled) { background: #223358; }
+.uad__sidebtn:disabled { opacity: 0.55; cursor: default; }
+.uad__side-link {
+  font: inherit; font-size: 11px; font-weight: 600; color: var(--color-ink-soft); background: none; border: none;
+  padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; text-align: center; width: 100%;
+}
+.uad__side-link--deny { color: #8a2b2b; }
+.uad__side-note { font-size: 11px; color: var(--color-muted); text-align: center; padding: 6px 0; }
+
+/* Per-item progress rail */
+.uad__rail { display: flex; margin: 8px 0 3px; max-width: 540px; }
+.uad__rail-step { flex: 1; display: flex; flex-direction: column; align-items: center; position: relative; min-width: 0; }
+.uad__rail-step::before { content: ''; position: absolute; top: 4px; right: 50%; width: 100%; height: 2px; background: var(--color-line); }
+.uad__rail-step:first-child::before { display: none; }
+.uad__rail-step--done::before, .uad__rail-step--current::before { background: #182644; }
+.uad__rail-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--color-surface); border: 2px solid var(--color-line); z-index: 1; }
+.uad__rail-step--done .uad__rail-dot { background: #182644; border-color: #182644; }
+.uad__rail-step--current .uad__rail-dot { border-color: #B38E2D; box-shadow: 0 0 0 3px color-mix(in oklab, #B38E2D 28%, var(--color-surface)); }
+.uad__rail-lbl { font-size: 8.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--color-muted); margin-top: 4px; white-space: nowrap; }
+.uad__rail-step--done .uad__rail-lbl { color: #182644; }
+.uad__rail-step--current .uad__rail-lbl { color: #8a6a1d; }
 .uad__item-name { font-size: 13px; font-weight: 700; color: var(--color-ink); }
 .uad__item-sub { font-size: 11.5px; color: var(--color-muted); display: inline-flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .uad__link { display: inline-flex; align-items: center; gap: 3px; color: var(--color-ink-soft); text-decoration: none; }
