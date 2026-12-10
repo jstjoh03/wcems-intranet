@@ -97,7 +97,7 @@ function eventEmail(ev: EvLike, bandText: string, bodyHtml: string): string {
   <tr><td align="center" style="background:#f7f8fb;padding:24px 24px 16px;border-bottom:1px solid #e3e6ec;">
     <img src="${PATCH}" alt="Waller County EMS" width="84" height="84" style="display:block;margin:0 auto;">
     <div style="font:700 10.5px/1.4 Arial,sans-serif;letter-spacing:4px;color:${GOLD_INK};margin-top:10px;">WALLER COUNTY EMS</div>
-    <div style="font:700 10.5px/1.4 Arial,sans-serif;letter-spacing:3px;color:${NAVY};">EDUCATION &amp; TRAINING</div>
+    <div style="font:700 10.5px/1.4 Arial,sans-serif;letter-spacing:3px;color:${NAVY};">TRAINING &amp; EDUCATION</div>
     <div style="font:italic 500 28px/1.15 Georgia,'Times New Roman',serif;color:${NAVY};margin:10px 0 10px;">${esc(mainTitle)}</div>
     <div style="font:14px/1.5 Arial,sans-serif;color:#20242c;"><strong>${whenText(ev)}</strong></div>
     ${ev.location ? `<div style="font:13px/1.5 Arial,sans-serif;color:#4a5262;">${esc(ev.location)}</div>` : ''}

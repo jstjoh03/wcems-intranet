@@ -193,7 +193,7 @@ const EMAIL_HEADER = `
         </td>
         <td style="vertical-align:middle;">
           <div style="color:#ffffff;font-size:15px;font-weight:700;letter-spacing:0.12em;font-family:Segoe UI,Arial,sans-serif;">WALLER COUNTY EMS</div>
-          <div style="color:${GOLD};font-size:11px;font-weight:600;letter-spacing:0.18em;margin-top:2px;font-family:Segoe UI,Arial,sans-serif;">EDUCATION &amp; TRAINING</div>
+          <div style="color:${GOLD};font-size:11px;font-weight:600;letter-spacing:0.18em;margin-top:2px;font-family:Segoe UI,Arial,sans-serif;">TRAINING &amp; EDUCATION</div>
         </td>
       </tr></table>
     </div>`

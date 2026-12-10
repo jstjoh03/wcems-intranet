@@ -24,6 +24,10 @@
   trade, giveaway_cover, event, rider, extra, timeoff, vacated, blocked,
   student — don't filter to a subset without checking what exists.
 
+- **Branding:** the department wordmark is "TRAINING & EDUCATION" — never
+  "Education & Training" — wherever it appears (email headers, pages,
+  letterheads). Agency line above it: WALLER COUNTY EMS.
+
 - **Email:** automated/company email sends via MS Graph (LIFECYCLE app
   creds in edge-function secrets). Training mail from
   education@wallercountyems.com; note at the bottom that automated mail
