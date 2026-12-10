@@ -8,10 +8,11 @@
 <style>
   body { margin:0; padding:28px 16px; background:#f2f3f6; font-family:"Segoe UI",Arial,sans-serif; }
   .card { max-width:500px; margin:0 auto; background:#fff; border:1px solid #e1e4ea; border-radius:10px; overflow:hidden; }
-  .hd { background:#182644; padding:14px 22px; border-bottom:3px solid #a8842c; display:flex; align-items:center; gap:12px; }
-  .hd img { display:block; width:44px; height:44px; }
-  .hd-t { color:#fff; font-size:14px; font-weight:700; letter-spacing:0.12em; }
-  .hd-s { color:#a8842c; font-size:10.5px; font-weight:600; letter-spacing:0.18em; margin-top:2px; }
+  .ribbon { height:8px; background:#182644; border-bottom:2px solid #a8842c; }
+  .hd { background:#f7f8fb; padding:22px 20px 16px; border-bottom:1px solid #e3e6ec; text-align:center; }
+  .hd img { display:block; width:84px; height:84px; margin:0 auto; }
+  .hd-t { color:#8a6d33; font-size:10.5px; font-weight:700; letter-spacing:0.3em; margin-top:10px; }
+  .hd-s { color:#182644; font-size:10.5px; font-weight:700; letter-spacing:0.22em; margin-top:2px; }
   .bd { padding:24px 22px; }
   .lead { font-size:15px; color:#20242c; margin:0 0 12px; }
   .box { border:1px solid #e1e4ea; border-left:4px solid #a8842c; border-radius:8px; padding:12px 16px; margin:0 0 16px; }
@@ -35,12 +36,11 @@
 </head>
 <body>
   <div class="card">
+    <div class="ribbon"></div>
     <div class="hd">
-      <img src="/email-logo.png" alt="">
-      <div>
-        <div class="hd-t">WALLER COUNTY EMS</div>
-        <div class="hd-s">EDUCATION &amp; TRAINING</div>
-      </div>
+      <img src="/wcems-patch.png" alt="">
+      <div class="hd-t">WALLER COUNTY EMS</div>
+      <div class="hd-s">EDUCATION &amp; TRAINING</div>
     </div>
     <div class="bd" id="app"><p class="msg">Loading…</p></div>
   </div>

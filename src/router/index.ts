@@ -604,6 +604,14 @@ const routes: RouteRecordRaw[] = [
     meta: { trainingInstructor: true },
   },
   {
+    /* Invite-only event RSVP tracking (cadaver labs). RLS limits the data
+       to portal admins; the view itself shows only for the CDO. */
+    path: '/training/manage/invites',
+    name: 'training-invites',
+    component: () => import('@/training/views/InvitesView.vue'),
+    meta: { trainingInstructor: true },
+  },
+  {
     path: '/training/manage/hub',
     name: 'training-archive',
     component: () => import('@/training/views/TrainingHubView.vue'),

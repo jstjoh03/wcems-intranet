@@ -11,6 +11,7 @@ import {
   FileSpreadsheet,
   FileCheck2,
   ShieldCheck,
+  MailPlus,
 } from 'lucide-vue-next'
 import { useAuthStore } from '@/training/stores/auth'
 
@@ -30,6 +31,8 @@ interface Tab {
   exact?: boolean
   icon: typeof LayoutDashboard
   adminOnly?: boolean
+  /** Shown only to the Clinical Development Officer (invite-event RSVP tracking). */
+  ownerOnly?: boolean
 }
 
 const ALL_TABS: Tab[] = [
@@ -40,10 +43,18 @@ const ALL_TABS: Tab[] = [
   { label: 'Archive', to: '/training/manage/hub', icon: Library },
   { label: 'Rosters', to: '/training/manage/roster-export', icon: FileSpreadsheet },
   { label: 'Evals', to: '/training/manage/evals-export', icon: FileCheck2 },
+  { label: 'Invites', to: '/training/manage/invites', icon: MailPlus, ownerOnly: true },
   { label: 'Access', to: '/training/manage/access', icon: ShieldCheck, adminOnly: true },
 ]
 
-const tabs = computed(() => ALL_TABS.filter((t) => !t.adminOnly || auth.isAdmin))
+const OWNER_EMAIL = 'justin.stjohn@wallercountyems.com'
+const tabs = computed(() =>
+  ALL_TABS.filter((t) => {
+    if (t.adminOnly && !auth.isAdmin) return false
+    if (t.ownerOnly && (auth.appUser?.email || '').toLowerCase() !== OWNER_EMAIL) return false
+    return true
+  }),
+)
 
 function isOn(t: Tab): boolean {
   return t.exact ? route.path === t.to : route.path.startsWith(t.to)

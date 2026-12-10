@@ -22,7 +22,6 @@ const env = Deno.env
 const SENDER = 'education@wallercountyems.com'
 const NOTIFY = 'justin.stjohn@wallercountyems.com'
 const PAGE = 'https://employee.wallercountyems.com/lab-rsvp.html'
-const LOGO = 'https://employee.wallercountyems.com/email-logo.png'
 
 const CORS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -77,20 +76,51 @@ function whenText(ev: { starts_at: string; ends_at: string | null }): string {
   const day = new Date(ev.starts_at).toLocaleDateString('en-US', opt)
   const t = (iso: string) =>
     new Date(iso).toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: '2-digit', minute: '2-digit', hour12: false }).replace(':', '')
-  return ev.ends_at ? `${day} · ${t(ev.starts_at)}–${t(ev.ends_at)}` : day
+  return ev.ends_at ? `${day} \u00b7 ${t(ev.starts_at)}\u2013${t(ev.ends_at)}` : day
 }
 
-function shell(inner: string): string {
-  return `<div style="margin:0;padding:24px 12px;background:#f3f4f7;font-family:Segoe UI,Arial,sans-serif;">
-  <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #d9dce3;border-top:4px solid #a8842c;">
-    <div style="background:#182644;padding:18px 24px;"><img src="${LOGO}" width="48" height="52" alt="Waller County EMS" style="display:block;border:0;"></div>
-    <div style="padding:24px;color:#273142;font-size:15px;line-height:1.6;">${inner}</div>
-    <div style="padding:14px 24px;background:#182644;color:#c9b37a;font-size:11px;letter-spacing:1px;">
-      WALLER COUNTY EMS &middot; CLINICAL DEPARTMENT<br>
-      <span style="color:#8d9ab8;letter-spacing:0;">1134 Austin St, Hempstead, TX 77445 &middot; 979-826-6063<br>
-      This mailbox is unmonitored. Questions? Email justin.stjohn@wallercountyems.com</span>
-    </div>
-  </div></div>`
+const PATCH = 'https://employee.wallercountyems.com/wcems-patch.png'
+const NAVY = '#182644'
+const GOLD = '#a8842c'
+const GOLD_INK = '#8a6d33'
+
+interface EvLike { title: string; location: string | null; starts_at: string; ends_at: string | null; note: string | null }
+
+/** Party-invite structure in portal navy and gold: centered patch head, banner band, detail rows. */
+function eventEmail(ev: EvLike, bandText: string, bodyHtml: string): string {
+  const [mainTitle, hostPart] = ev.title.split(' \u2014 ')
+  return `<!doctype html><html><body style="margin:0;padding:0;background:#eef0f4;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef0f4;padding:24px 10px;">
+<tr><td align="center">
+<table role="presentation" width="480" cellpadding="0" cellspacing="0" style="max-width:480px;width:100%;background:#ffffff;border:1px solid #d5d8db;border-radius:8px;overflow:hidden;">
+  <tr><td style="height:8px;background:${NAVY};border-bottom:2px solid ${GOLD};font-size:0;line-height:0;">&nbsp;</td></tr>
+  <tr><td align="center" style="background:#f7f8fb;padding:24px 24px 16px;border-bottom:1px solid #e3e6ec;">
+    <img src="${PATCH}" alt="Waller County EMS" width="84" height="84" style="display:block;margin:0 auto;">
+    <div style="font:700 10.5px/1.4 Arial,sans-serif;letter-spacing:4px;color:${GOLD_INK};margin-top:10px;">WALLER COUNTY EMS</div>
+    <div style="font:700 10.5px/1.4 Arial,sans-serif;letter-spacing:3px;color:${NAVY};">EDUCATION &amp; TRAINING</div>
+    <div style="font:italic 500 28px/1.15 Georgia,'Times New Roman',serif;color:${NAVY};margin:10px 0 10px;">${esc(mainTitle)}</div>
+    <div style="font:14px/1.5 Arial,sans-serif;color:#20242c;"><strong>${whenText(ev)}</strong></div>
+    ${ev.location ? `<div style="font:13px/1.5 Arial,sans-serif;color:#4a5262;">${esc(ev.location)}</div>` : ''}
+    ${hostPart ? `<div style="font:13px/1.5 Arial,sans-serif;color:#4a5262;">Hosted by ${esc(hostPart)}</div>` : ''}
+  </td></tr>
+  <tr><td align="center" style="background:${NAVY};padding:9px 16px;">
+    <span style="font:700 12.5px/1.4 Arial,sans-serif;letter-spacing:1.5px;color:#e9d9ae;">${bandText}</span>
+  </td></tr>
+  ${bodyHtml}
+  <tr><td align="center" style="border-top:1px solid #e3e6ec;background:${NAVY};padding:14px 18px;">
+    <div style="font:700 10.5px/1.5 Arial,sans-serif;letter-spacing:2.5px;color:#c9b37a;">WALLER COUNTY EMS &middot; CLINICAL DEPARTMENT</div>
+    <div style="font:11px/1.6 Arial,sans-serif;color:#8d9ab8;margin-top:4px;">1134 Austin St, Hempstead, TX 77445 &middot; 979-826-6063<br>
+    This mailbox is unmonitored. Questions? Email justin.stjohn@wallercountyems.com</div>
+  </td></tr>
+</table>
+</td></tr></table></body></html>`
+}
+
+function detailRow(label: string, value: string): string {
+  return `<tr>
+    <td style="padding:7px 0 7px 28px;font:700 10.5px/1.5 Arial,sans-serif;letter-spacing:1.5px;color:${GOLD_INK};vertical-align:top;white-space:nowrap;">${label}</td>
+    <td style="padding:7px 28px 7px 16px;font:14px/1.55 Arial,sans-serif;color:#20242c;">${value}</td>
+  </tr>`
 }
 
 Deno.serve(async (req) => {
@@ -141,17 +171,34 @@ Deno.serve(async (req) => {
     try {
       const g = await graphToken()
       const cancelUrl = `${PAGE}?e=${encodeURIComponent(ev.token)}&cancel=${row.cancel_token}`
-      await sendMail(g, email, `Confirmed: ${ev.title}`, shell(
-        `<p style="margin:0 0 12px 0;"><strong style="color:#182644;">Your spot is confirmed.</strong></p>
-         <p style="margin:0 0 12px 0;"><strong>${esc(ev.title)}</strong><br>${whenText(ev)}<br>${esc(ev.location || '')}</p>
-         ${ev.note ? `<p style="margin:0 0 12px 0;">${esc(ev.note)}</p>` : ''}
-         <p style="margin:0 0 12px 0;">What to wear: scrubs or a department duty uniform. Gowns, gloves, shoe covers, and eye protection are provided.</p>
-         <p style="margin:0;">Plans change? <a href="${cancelUrl}" style="color:#182644;">Cancel your spot</a> so it can be offered to someone else.</p>`,
-      ))
-      await sendMail(g, NOTIFY, `RSVP: ${name} — ${ev.title} (${n + 1} of ${ev.capacity})`, shell(
-        `<p style="margin:0;"><strong>${esc(name)}</strong> (${esc(email)}${phone ? ' · ' + esc(phone) : ''}) confirmed for
-         <strong>${esc(ev.title)}</strong>.<br>${n + 1} of ${ev.capacity} spots are now taken.</p>`,
-      ))
+      const confirmBody = `
+  <tr><td style="padding:20px 28px 6px;font:15px/1.6 Arial,sans-serif;color:#20242c;">
+    Hi ${esc(name.split(' ')[0])},<br><br>
+    Your spot is reserved \u2014 here is everything you need to know:
+  </td></tr>
+  <tr><td style="padding:8px 0 4px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+      ${detailRow('WHEN', `<strong>${whenText(ev)}</strong>`)}
+      ${detailRow('WHERE', esc(ev.location || ''))}
+      ${detailRow('ATTIRE', 'Scrubs or a department duty uniform. Gowns, gloves, shoe covers, and eye protection are provided.')}
+      ${detailRow('EQUIPMENT', 'All equipment and supplies will be provided \u2014 you do not need to bring anything.')}
+    </table>
+  </td></tr>
+  <tr><td align="center" style="padding:16px 28px 8px;">
+    <a href="${cancelUrl}" style="display:block;background:#ffffff;border:1.5px solid #c3a66a;border-radius:7px;color:#8a2b2b;font:700 14px/1 Arial,sans-serif;text-decoration:none;padding:13px 10px;">Can&rsquo;t make it anymore? Cancel my spot</a>
+  </td></tr>
+  <tr><td style="padding:4px 28px 20px;font:12.5px/1.6 Arial,sans-serif;color:#7a8294;">
+    Cancelling releases your spot so it can be offered to someone else.
+  </td></tr>`
+      await sendMail(g, email, `Confirmed: ${ev.title}`, eventEmail(ev, '\u2713 &nbsp;YOUR SPOT IS CONFIRMED', confirmBody))
+      const notifyBody = `
+  <tr><td style="padding:20px 28px 20px;font:15px/1.7 Arial,sans-serif;color:#20242c;">
+    <strong>${esc(name)}</strong> confirmed a spot.<br>
+    ${esc(email)}${phone ? ' \u00b7 ' + esc(phone) : ''}<br><br>
+    <strong style="color:#182644;">${n + 1} of ${ev.capacity}</strong> spots are now taken.
+  </td></tr>`
+      await sendMail(g, NOTIFY, `RSVP: ${name} \u2014 ${ev.title} (${n + 1} of ${ev.capacity})`,
+        eventEmail(ev, `NEW RSVP \u00b7 ${n + 1} OF ${ev.capacity} TAKEN`, notifyBody))
     } catch (_) { /* mail failure never blocks the RSVP */ }
 
     return json({ ok: true, spotsLeft: left })
@@ -170,10 +217,13 @@ Deno.serve(async (req) => {
     try {
       const g = await graphToken()
       const n = await countConfirmed()
-      await sendMail(g, NOTIFY, `RSVP cancelled: ${row.name} — ${ev.title} (${n} of ${ev.capacity})`, shell(
-        `<p style="margin:0;"><strong>${esc(row.name)}</strong> cancelled their spot for <strong>${esc(ev.title)}</strong>.<br>
-         ${n} of ${ev.capacity} spots are now taken.</p>`,
-      ))
+      const cancelBody = `
+  <tr><td style="padding:20px 28px 20px;font:15px/1.7 Arial,sans-serif;color:#20242c;">
+    <strong>${esc(row.name)}</strong> cancelled their spot.<br><br>
+    <strong style="color:#182644;">${n} of ${ev.capacity}</strong> spots are now taken.
+  </td></tr>`
+      await sendMail(g, NOTIFY, `RSVP cancelled: ${row.name} \u2014 ${ev.title} (${n} of ${ev.capacity})`,
+        eventEmail(ev, `RSVP CANCELLED \u00b7 ${n} OF ${ev.capacity} TAKEN`, cancelBody))
     } catch (_) { /* ignore */ }
     return json({ ok: true })
   }
