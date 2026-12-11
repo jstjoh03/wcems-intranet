@@ -58,7 +58,7 @@ export type AttendanceMode = 'InPerson' | 'Virtual'
 export type AttendanceStatus = 'CheckedIn' | 'Approved' | 'Pending'
 export type OpenClosed = 'Open' | 'Closed'
 export type SessionStatus = 'Active' | 'Closed' | 'Canceled'
-export type CourseTemplate = 'BLS' | 'ACLS' | 'PALS'
+export type CourseTemplate = 'BLS' | 'ACLS' | 'PALS' | 'HS'
 
 /** A bookable Card Course in the catalog (replaces the SP "Courses"
  *  list + the COURSE_MAP in createsession.jsw). */

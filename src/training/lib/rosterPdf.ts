@@ -57,6 +57,7 @@ export function rosterTemplateKey(courseName: string): CourseTemplate {
   const up = (courseName || '').toUpperCase()
   if (up.includes('ACLS')) return 'ACLS'
   if (up.includes('PALS')) return 'PALS'
+  if (up.includes('HEARTSAVER')) return 'HS'
   return 'BLS'
 }
 
@@ -69,6 +70,11 @@ export async function generateRosterPdf(
   signaturePng: string,
 ): Promise<{ bytes: Uint8Array; fileName: string; templateKey: CourseTemplate }> {
   const templateKey = rosterTemplateKey(fields.courseName)
+  /* The Heartsaver roster (KJ-1216 HS) numbers every row field from 1
+     ("Name 1"…"Name 10") where BLS/ACLS/PALS leave row 1 unsuffixed,
+     and a few header fields are named differently. */
+  const HS = templateKey === 'HS'
+  const rowSuffix = (i: number) => (HS ? ` ${i + 1}` : i === 0 ? '' : ` ${i + 1}`)
 
   const pdfBytes = b64ToBytes(ROSTER_TEMPLATES[templateKey])
   const pdfDoc = await PDFDocument.load(pdfBytes)
@@ -116,9 +122,11 @@ export async function generateRosterPdf(
     fields.assist2Name,
     fields.assist2Number,
   )
-  if (assistingInstructor1) setField('Name-Instructor ID', assistingInstructor1)
+  if (assistingInstructor1) {
+    setField(HS ? 'Name-Instructor ID 1' : 'Name-Instructor ID', assistingInstructor1)
+  }
   if (fields.assist1Exp) {
-    setField('Card Exp Date', formatExpirationDisplay(fields.assist1Exp))
+    setField(HS ? 'Card Exp Date 1' : 'Card Exp Date', formatExpirationDisplay(fields.assist1Exp))
   }
   if (assistingInstructor2) {
     setField('Name-Instructor ID 2', assistingInstructor2)
@@ -133,9 +141,9 @@ export async function generateRosterPdf(
   setField('Course Start', `${fields.courseDate} ${fields.startTime}`, 8)
   setField('Course End', `${fields.courseDate} ${fields.endTime}`, 8)
   setField('Total Hours', fields.hours)
-  setField('No of Cards', String(attendance.length))
+  setField(HS ? 'No of Cards Issued' : 'No of Cards', String(attendance.length))
   setField('Student-Manikin Ratio', fields.manikinRatio)
-  setField('Issue Date', fields.courseDate)
+  setField(HS ? 'Issue Date of Cards' : 'Issue Date', fields.courseDate)
   setField('Date', fields.courseDate)
 
   if (fields.instructorCardExp) {
@@ -176,6 +184,19 @@ export async function generateRosterPdf(
     } else {
       setCheckbox('Check Box 1', true)
     }
+  } else if (templateKey === 'HS') {
+    /* Heartsaver roster course list (KJ-1216 HS): 101 = Heartsaver CPR
+       AED, 105 = Heartsaver First Aid CPR AED, 112 = Heartsaver First
+       Aid only, 114 = Pediatric First Aid CPR AED, 120 = K-12 Schools. */
+    if (courseName2.includes('pediatric')) {
+      setCheckbox('Check Box 114', true)
+    } else if (courseName2.includes('k-12') || courseName2.includes('k12')) {
+      setCheckbox('Check Box 120', true)
+    } else if (courseName2.includes('first aid')) {
+      setCheckbox('Check Box 105', true)
+    } else {
+      setCheckbox('Check Box 101', true)
+    }
   }
 
   setField('Date 2', fields.courseDate)
@@ -184,7 +205,7 @@ export async function generateRosterPdf(
   setField('Lead Instructor ID# 2', instructorNumber)
 
   attendance.slice(0, 10).forEach((a, i) => {
-    const suffix = i === 0 ? '' : ` ${i + 1}`
+    const suffix = rowSuffix(i)
     const name = a.studentName || ''
     const email = a.eCardEmail || a.studentEmail || ''
     const address = a.mailingAddress || ''
@@ -251,7 +272,7 @@ export async function generateRosterPdf(
 
     // Student rows for this batch
     batch.forEach((a, i) => {
-      const suffix = i === 0 ? '' : ` ${i + 1}`
+      const suffix = rowSuffix(i)
       setExtra(`Name${suffix}`, a.studentName || '')
       setExtra(`Email${suffix}`, a.eCardEmail || a.studentEmail || '')
       setExtra(`Mailing Address${suffix}`, a.mailingAddress || '')
@@ -267,7 +288,7 @@ export async function generateRosterPdf(
     // global numbers (11–20, 21–30, ...) after copying the page.
     const rowRects: Array<{ x: number; y: number; height: number }> = []
     for (let i = 0; i < batch.length; i++) {
-      const fieldName = i === 0 ? 'Name' : `Name ${i + 1}`
+      const fieldName = `Name${rowSuffix(i)}`
       try {
         const widgets = extraForm
           .getTextField(fieldName)
@@ -288,7 +309,9 @@ export async function generateRosterPdf(
     // Copy the LAST page of the template (the roster page) into the
     // main doc. Assumes the AHA templates put the roster on the final
     // page — true for BLS/ACLS/PALS as shipped.
-    const rosterPageIdx = extraDoc.getPageCount() - 1
+    /* HS puts the roster on page 2 of 3 (page 3 is Additional
+       Information); the other templates end on the roster page. */
+    const rosterPageIdx = HS ? 1 : extraDoc.getPageCount() - 1
     const [rosterPage] = await pdfDoc.copyPages(extraDoc, [rosterPageIdx])
     const addedPage = pdfDoc.addPage(rosterPage)
 

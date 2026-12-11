@@ -552,6 +552,31 @@ async function moveItem(o: AdminOrder, i: UniformOrderItem, status: string, extr
   }
 }
 
+/* Laurel can correct a wrongly-finalized item (e.g. marked delivered
+   but it is actually going out for embroidery) on her own — explicit
+   buttons, clears the delivery stamps, pulls the order back out of
+   the archive (Justin, 2026-12-11). */
+function fixItemStatus(o: AdminOrder, i: UniformOrderItem) {
+  const move = (status: string) => async () => {
+    closeChoice()
+    await moveItem(o, i, status, {
+      delivered_at: null, delivered_by: null, delivery_method: null, denial_reason: null,
+    })
+  }
+  const lane = laneOf(i)
+  const buttons: Choice['buttons'] = []
+  if (lane === 'galls') buttons.push({ label: 'It is at admin — received from Galls', kind: 'primary', run: move('received') })
+  buttons.push({ label: 'It is out for embroidery', kind: 'primary', run: move('embroidery') })
+  buttons.push({ label: 'It is ready for pickup', kind: 'primary', run: move('ready') })
+  buttons.push({ label: 'Reopen as requested — start its flow over', kind: 'primary', run: move('pending') })
+  buttons.push({ label: 'Go back — leave it as is', kind: 'plain', run: () => {} })
+  openChoice({
+    title: `Fix “${i.item_name}”`,
+    body: `It is marked “${statusLabel(i.status)}”. Pick where the item actually is: the delivery record is cleared and the order moves back into the working queue.`,
+    buttons,
+  })
+}
+
 async function markReceived(o: AdminOrder, i: UniformOrderItem) {
   const edit = itemEdits[i.id]
   await moveItem(o, i, 'received', edit?.tracking_number ? { tracking_number: edit.tracking_number } : {})
@@ -1222,6 +1247,10 @@ async function doDecideRequest(r: AdminRequest, approve: boolean) {
                     <!-- Secondary paths, demoted to links -->
                     <button v-if="i.status === 'received'" type="button" class="uad__side-link" :disabled="savingItem === i.id" @click="markReadyDirect(o, i)">No embroidery — mark ready</button>
                     <button v-if="i.status !== 'out'" type="button" class="uad__side-link uad__side-link--deny" @click="denyItem(o, i)">Deny this item</button>
+                  </div>
+                  <!-- Finalized items: the status can still be corrected -->
+                  <div v-else class="uad__item-side">
+                    <button type="button" class="uad__side-link" :disabled="savingItem === i.id" @click="fixItemStatus(o, i)">Wrong status? Fix it…</button>
                   </div>
                 </div>
                 <div v-if="o.picked_up_at" class="uad__pickupbar">

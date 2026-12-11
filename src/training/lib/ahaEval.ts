@@ -45,8 +45,7 @@ export const COMMON_QUESTIONS: EvalQuestion[] = [
   },
 ]
 
-export const OBJECTIVES: Record<CourseTemplate, string[]> = {
-  BLS: [
+const BLS_OBJECTIVES = [
     'Describe the importance of high-quality CPR and its impact on survival',
     'Apply the BLS concepts of the Chain of Survival',
     'Recognize the signs of someone needing CPR',
@@ -57,7 +56,12 @@ export const OBJECTIVES: Record<CourseTemplate, string[]> = {
     'Demonstrate how to use an AED',
     'Perform as an effective team member during multirescuer CPR',
     'Describe how to relieve a foreign-body airway obstruction for an adult, a child, and an infant',
-  ],
+]
+
+export const OBJECTIVES: Record<CourseTemplate, string[]> = {
+  BLS: BLS_OBJECTIVES,
+  /* Heartsaver uses the BLS stand-in until the KJ-0920 eval is wired. */
+  HS: BLS_OBJECTIVES,
   ACLS: [
     'Apply the BLS, Primary, and Secondary Assessments sequence for a systematic evaluation of adult patients',
     'Recognize and perform early management of bradycardias and tachycardias that may result in cardiac arrest or complicate resuscitation outcome',
@@ -109,6 +113,14 @@ export const ACTION_PLAN: Record<CourseTemplate, EvalQuestion> = {
     type: 'textarea',
     number: '7',
     text: 'What action related to pediatric advanced life support will you now take that you would not have done before participating in this activity?',
+    required: true,
+  },
+  /* Heartsaver stand-in (KJ-0920 eval not wired yet). */
+  HS: {
+    id: 'Q7_ActionPlan',
+    type: 'textarea',
+    number: '7',
+    text: 'What action related to this course will you now take that you would not have done before participating in this activity?',
     required: true,
   },
 }
