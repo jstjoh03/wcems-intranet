@@ -313,10 +313,14 @@ export function useScheduleEditor() {
   }
 
   /** A red pending row on any board — editors approve/deny in place,
-   *  the requester can cancel their own while it's still pending. */
+   *  the requester can cancel their own while it's still pending.
+   *  A trade renders a second chip on the counterparty's date whose
+   *  row id carries a ':c' suffix (board keys must be unique) — strip
+   *  it so the modal finds the request instead of dead-ending at the
+   *  "already decided" fallback (Justin, 2026-12-11). */
   function openRequest(requestId: string): void {
     closeAll()
-    request.value = { requestId }
+    request.value = { requestId: requestId.replace(/:c$/, '') }
   }
 
   /** Supervisors/editors: the per-truck attestation drawer for a date. */
