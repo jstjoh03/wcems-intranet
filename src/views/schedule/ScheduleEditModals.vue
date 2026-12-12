@@ -1794,7 +1794,13 @@ const reqRows = computed<[string, string][]>(() => {
   if (r.type === 'extra_hours' && r.timeType) rows.push(['Time type', r.timeType])
   if (r.counterpartyId)
     rows.push([
-      r.type === 'trade' ? 'Partner' : r.type === 'discrepancy' ? 'About' : 'Claimed by',
+      r.type === 'trade'
+        ? 'Partner'
+        : r.type === 'discrepancy'
+          ? 'About'
+          : r.type === 'giveaway' && r.status === 'pending'
+            ? 'Sent to'
+            : 'Claimed by',
       personName(r.counterpartyId),
     ])
   if (r.type === 'trade' && r.counterWorkDate && r.counterStartAt && r.counterEndAt) {
@@ -2728,11 +2734,25 @@ async function reqCancel() {
           <p v-for="[k, v] in reqRows" :key="k" class="em__notetext">
             <strong>{{ k }}:</strong> {{ v }}
           </p>
-          <p v-if="reqAwaitingMembers" class="em__notetext">
-            <strong>Waiting on the members</strong> — this
-            {{ reqObj.type === 'trade' ? 'swap' : 'giveaway' }} becomes approvable once both
+          <!-- Only SWAPS need both members to agree. A giveaway never
+               waits on its originator (Justin, 2026-12-12): a directed
+               one waits on the recipient's accept; a board posting goes
+               straight to the queue on the first claim. -->
+          <p v-if="reqAwaitingMembers && reqObj.type === 'trade'" class="em__notetext">
+            <strong>Waiting on the members</strong> — this swap becomes approvable once both
             have agreed (it moves to "Partner accepted"). Offers live on the Trades tab;
             if it's moot — already covered by hand, or no longer needed — cancel it below.
+          </p>
+          <p v-else-if="reqAwaitingMembers && reqObj.counterpartyId" class="em__notetext">
+            <strong>Waiting on {{ personName(reqObj.counterpartyId) }}</strong> —
+            {{ personName(reqObj.requesterId) }} sent this giveaway directly to them, so it
+            becomes approvable the moment they accept. Nothing is waiting on
+            {{ personName(reqObj.requesterId) }}. If it's moot, cancel it below.
+          </p>
+          <p v-else-if="reqAwaitingMembers" class="em__notetext">
+            <strong>Posted on the Trades board</strong> — the first qualified member to claim
+            this giveaway sends it straight to your approval queue; the giver has nothing
+            further to approve. If it's moot, cancel it below.
           </p>
           <template v-if="reqDecidable">
             <p v-for="(line, i) in reqHours.lines" :key="i" class="em__notetext">{{ line }}</p>

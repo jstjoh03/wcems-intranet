@@ -673,7 +673,9 @@ function offerCrossesPeriod(r: SchedRequest): boolean {
       <p v-if="postTo" class="tr__muted tr__muted--sm">
         Already worked it out with them? They'll get a notification to
         {{ postType === 'giveaway' ? 'accept or decline' : 'offer a shift back or decline' }};
-        once you both agree it goes to the Chief for final approval.
+        {{ postType === 'giveaway'
+          ? 'as soon as they accept it goes to the Chief for final approval.'
+          : 'once you both agree it goes to the Chief for final approval.' }}
       </p>
       <p v-if="postSelIsEvent" class="tr__muted tr__muted--sm">
         Event assignments post as full-window giveaways — the claimant takes the whole standby.
